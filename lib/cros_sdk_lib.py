@@ -1639,6 +1639,9 @@ def UpdateUserGroups(
 ) -> None:
     """Add |user| to the supplementary |groups| listed in |group_path|.
 
+    Adding a member the file already lists would be a no-op, so skip the write
+    entirely in that case and leave the file untouched.
+
     Args:
         group_path: Path to the /etc/group file to modify.
         user: Username to add to groups. Defaults to
@@ -1657,16 +1660,20 @@ def UpdateUserGroups(
 
     path = Path(group_path)
     lines = path.read_text(encoding="utf-8").splitlines()
+    modified = False
 
     for i, line in enumerate(lines):
         entry = line.split(":")
-        if entry[0] in target_groups:
-            if entry[-1]:
-                entry[-1] += ","
-            entry[-1] += user
-            lines[i] = ":".join(entry)
+        if len(entry) == 4 and entry[0] in target_groups:
+            members = [x for x in entry[3].split(",") if x]
+            if user not in members:
+                members.append(user)
+                entry[3] = ",".join(members)
+                lines[i] = ":".join(entry)
+                modified = True
 
-    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    if modified:
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 class ChrootEnteror:

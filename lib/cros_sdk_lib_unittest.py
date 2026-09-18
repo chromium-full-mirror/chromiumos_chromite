@@ -870,6 +870,23 @@ class UpdateUserGroupsTests(cros_test_lib.MockTempDirTestCase):
         self.assertIn("dialout:!:20:", lines)
         self.assertIn("tty:x:5:", lines)
 
+    def testUpdateUserGroupsIdempotent(self) -> None:
+        """Verify a repeated call neither duplicates members nor rewrites."""
+        cros_sdk_lib.UpdateUserGroups(
+            self.group_file, user="testuser", groups={"audio"}
+        )
+        after_first = self.group_file.read_text(encoding="utf-8")
+
+        write_mock = self.PatchObject(Path, "write_text", autospec=True)
+        cros_sdk_lib.UpdateUserGroups(
+            self.group_file, user="testuser", groups={"audio"}
+        )
+
+        write_mock.assert_not_called()
+        after_second = self.group_file.read_text(encoding="utf-8")
+        self.assertEqual(after_first, after_second)
+        self.assertEqual(1, after_second.count("testuser"))
+
     def testUpdateUserGroupsDefaultUserAndGroups(self) -> None:
         """Verify defaults use os_util.get_non_root_user and DEFGROUPS."""
         self.PatchObject(
@@ -901,6 +918,19 @@ class UpdateUserGroupsTests(cros_test_lib.MockTempDirTestCase):
         cros_sdk_lib.UpdateUserGroups(self.group_file, user="root")
 
         self.assertEqual(before, self.group_file.read_text(encoding="utf-8"))
+
+    def testUpdateUserGroupsSkipsMalformedLines(self) -> None:
+        """Verify entries without exactly four fields are left untouched."""
+        malformed = "dialout:!:20\nplugdev:!:46::extra\n"
+        self.group_file.write_text(malformed, encoding="utf-8")
+        write_mock = self.PatchObject(Path, "write_text", autospec=True)
+
+        cros_sdk_lib.UpdateUserGroups(
+            self.group_file, user="testuser", groups={"dialout", "plugdev"}
+        )
+
+        write_mock.assert_not_called()
+        self.assertEqual(malformed, self.group_file.read_text(encoding="utf-8"))
 
 
 class ChrootEnterorTests(cros_test_lib.MockTempDirTestCase):
