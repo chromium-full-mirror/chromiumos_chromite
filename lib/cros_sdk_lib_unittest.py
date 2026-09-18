@@ -809,6 +809,38 @@ class ChrootCreatorTests(cros_test_lib.MockTempDirTestCase):
             ),
         ]
 
+    def testInitGroupAddsSupplementalGroups(self) -> None:
+        """Verify init_group adds the user to the supplemental groups."""
+        group_path = Path(self.chroot.full_path("/etc/group"))
+        osutils.SafeMakedirs(group_path.parent)
+        group_path.write_text(
+            "root::0:\naudio:x:29:\ntty:x:5:\n", encoding="utf-8"
+        )
+
+        self.creater.init_group(user="testdev", group="testgroup", gid=5000)
+
+        lines = group_path.read_text(encoding="utf-8").splitlines()
+        self.assertStartsWith(lines[0], "testgroup:x:5000:testdev")
+        self.assertIn("audio:x:29:testdev", lines)
+        self.assertIn("tty:x:5:testdev", lines)
+
+    def testInitGroupExistingPrimaryGroup(self) -> None:
+        """Verify supplemental groups are added for an existing group."""
+        group_path = Path(self.chroot.full_path("/etc/group"))
+        osutils.SafeMakedirs(group_path.parent)
+        group_path.write_text(
+            "root::0:\naudio:x:29:\ntestgroup:x:5000:\ntty:x:5:\n",
+            encoding="utf-8",
+        )
+
+        self.creater.init_group(user="testdev", group="testgroup", gid=5000)
+
+        lines = group_path.read_text(encoding="utf-8").splitlines()
+        # The primary group is reused rather than added a second time.
+        self.assertEqual(1, sum(x.startswith("testgroup:") for x in lines))
+        self.assertIn("audio:x:29:testdev", lines)
+        self.assertIn("tty:x:5:testdev", lines)
+
 
 class ChrootEnterorTests(cros_test_lib.MockTempDirTestCase):
     """ChrootEnteror tests."""

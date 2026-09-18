@@ -1430,27 +1430,31 @@ class ChrootCreator:
         path = Path(self.chroot.full_path("/etc/group"))
         lines = path.read_text(encoding="utf-8").splitlines()
 
-        # Make sure the group isn't one the existing reserved ones.
-        # Add the user to all the existing ones too.
-        for i, line in enumerate(lines):
+        # Make sure the group isn't one of the existing reserved ones.
+        for line in lines:
             entry = line.split(":")
             if entry[0] == group:
                 # If the group exists with the same gid, no need to add a new
                 # one. This often comes up with e.g. the "users" group.
                 if entry[2] == str(gid):
-                    return
+                    break
                 cros_build_lib.die(
                     f"{group}: this group cannot be used to build CrOS"
                 )
+        else:
+            line = f"{group}:x:{gid}:{user}"
+            logging.debug("%s: adding group: %s", path, line)
+            lines.insert(0, line)
+
+        # Add the user to all the supplementary groups.
+        for i, line in enumerate(lines):
+            entry = line.split(":")
             if entry[0] in groups:
                 if entry[-1]:
                     entry[-1] += ","
                 entry[-1] += user
                 lines[i] = ":".join(entry)
 
-        line = f"{group}:x:{gid}:{user}"
-        logging.debug("%s: adding group: %s", path, line)
-        lines.insert(0, line)
         path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
     def init_user_home(self, home: Path, uid: int, gid: int) -> None:
