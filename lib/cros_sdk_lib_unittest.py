@@ -26,6 +26,7 @@ from chromite.lib import osutils
 from chromite.lib import partial_mock
 from chromite.lib import path_util
 from chromite.lib import retry_util
+from chromite.utils import os_util
 
 
 # pylint: disable=protected-access
@@ -840,6 +841,66 @@ class ChrootCreatorTests(cros_test_lib.MockTempDirTestCase):
         self.assertEqual(1, sum(x.startswith("testgroup:") for x in lines))
         self.assertIn("audio:x:29:testdev", lines)
         self.assertIn("tty:x:5:testdev", lines)
+
+
+class UpdateUserGroupsTests(cros_test_lib.MockTempDirTestCase):
+    """Tests for UpdateUserGroups."""
+
+    def setUp(self) -> None:
+        self.group_file = self.tempdir / "group"
+        self.group_file.write_text(
+            "root::0:\n"
+            "audio:x:29:\n"
+            "video:x:27:root\n"
+            "dialout:!:20:\n"
+            "tty:x:5:\n"
+            "users::100:\n",
+            encoding="utf-8",
+        )
+
+    def testUpdateUserGroupsExplicit(self) -> None:
+        """Verify the user is added to the specified groups only."""
+        cros_sdk_lib.UpdateUserGroups(
+            self.group_file, user="testuser", groups={"audio", "video"}
+        )
+
+        lines = self.group_file.read_text(encoding="utf-8").splitlines()
+        self.assertIn("audio:x:29:testuser", lines)
+        self.assertIn("video:x:27:root,testuser", lines)
+        self.assertIn("dialout:!:20:", lines)
+        self.assertIn("tty:x:5:", lines)
+
+    def testUpdateUserGroupsDefaultUserAndGroups(self) -> None:
+        """Verify defaults use os_util.get_non_root_user and DEFGROUPS."""
+        self.PatchObject(
+            os_util, "get_non_root_user", return_value="defaultuser"
+        )
+
+        cros_sdk_lib.UpdateUserGroups(self.group_file)
+
+        lines = self.group_file.read_text(encoding="utf-8").splitlines()
+        self.assertIn("audio:x:29:defaultuser", lines)
+        self.assertIn("video:x:27:root,defaultuser", lines)
+        self.assertIn("tty:x:5:defaultuser", lines)
+        # Not in DEFGROUPS.
+        self.assertIn("users::100:", lines)
+
+    def testUpdateUserGroupsNoUser(self) -> None:
+        """Verify the file is untouched when no non-root user is found."""
+        self.PatchObject(os_util, "get_non_root_user", return_value=None)
+        before = self.group_file.read_text(encoding="utf-8")
+
+        cros_sdk_lib.UpdateUserGroups(self.group_file)
+
+        self.assertEqual(before, self.group_file.read_text(encoding="utf-8"))
+
+    def testUpdateUserGroupsRootUser(self) -> None:
+        """Verify the root user is not added to groups."""
+        before = self.group_file.read_text(encoding="utf-8")
+
+        cros_sdk_lib.UpdateUserGroups(self.group_file, user="root")
+
+        self.assertEqual(before, self.group_file.read_text(encoding="utf-8"))
 
 
 class ChrootEnterorTests(cros_test_lib.MockTempDirTestCase):

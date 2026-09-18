@@ -20,7 +20,7 @@ import re
 import resource
 import shutil
 import sys
-from typing import Any, Optional, Union
+from typing import Any, Iterable, Optional, Union
 import urllib.parse
 import urllib.request
 
@@ -1445,17 +1445,9 @@ class ChrootCreator:
             line = f"{group}:x:{gid}:{user}"
             logging.debug("%s: adding group: %s", path, line)
             lines.insert(0, line)
+            path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
-        # Add the user to all the supplementary groups.
-        for i, line in enumerate(lines):
-            entry = line.split(":")
-            if entry[0] in groups:
-                if entry[-1]:
-                    entry[-1] += ","
-                entry[-1] += user
-                lines[i] = ":".join(entry)
-
-        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        UpdateUserGroups(path, user=user, groups=groups)
 
     def init_user_home(self, home: Path, uid: int, gid: int) -> None:
         """Initialize the user's /home dir."""
@@ -1638,6 +1630,43 @@ CROS_COG_WORKSPACE_ID="{cog_workspace_id}"
 def CreateChroot(*args, **kwargs) -> None:
     """Convenience method."""
     ChrootCreator(*args, **kwargs).run()
+
+
+def UpdateUserGroups(
+    group_path: Union[str, os.PathLike],
+    user: Optional[str] = None,
+    groups: Optional[Iterable[str]] = None,
+) -> None:
+    """Add |user| to the supplementary |groups| listed in |group_path|.
+
+    Args:
+        group_path: Path to the /etc/group file to modify.
+        user: Username to add to groups. Defaults to
+            os_util.get_non_root_user().
+        groups: Iterable of group names. Defaults to ChrootCreator.DEFGROUPS.
+    """
+    if user is None:
+        user = os_util.get_non_root_user()
+    if not user or user == "root":
+        logging.debug("No non-root user found to update groups.")
+        return
+
+    if groups is None:
+        groups = ChrootCreator.DEFGROUPS
+    target_groups = set(groups)
+
+    path = Path(group_path)
+    lines = path.read_text(encoding="utf-8").splitlines()
+
+    for i, line in enumerate(lines):
+        entry = line.split(":")
+        if entry[0] in target_groups:
+            if entry[-1]:
+                entry[-1] += ","
+            entry[-1] += user
+            lines[i] = ":".join(entry)
+
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 class ChrootEnteror:
