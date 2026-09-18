@@ -886,6 +886,89 @@ class ChrootCreatorTests(cros_test_lib.MockTempDirTestCase):
         self.assertIn("audio:x:29:testdev", lines)
         self.assertIn("tty:x:5:testdev", lines)
 
+    def testInitGroupMergesExistingOutGroup(self) -> None:
+        """Verify init_group merges new groups and refreshes out/sdk/group."""
+        group_path = Path(self.chroot.full_path("/etc/group"))
+        osutils.SafeMakedirs(group_path.parent)
+        group_path.write_text(
+            "root::0:\naudio:x:29:\nvideo:x:27:\ntty:x:5:\nnewgrp:!:46:\n",
+            encoding="utf-8",
+        )
+        out_group = self.chroot.out_path / "sdk" / "group"
+        osutils.WriteFile(
+            out_group,
+            "testgroup:x:5000:testdev\n"
+            "root::0:\n"
+            "audio:x:29:\n"
+            "video:x:27:other\n"
+            "custom:x:999:someone\n",
+            makedirs=True,
+        )
+
+        self.creater.init_group(
+            user="testdev",
+            group="testgroup",
+            gid=5000,
+            groups={"audio", "video", "newgrp"},
+        )
+
+        lines = out_group.read_text(encoding="utf-8").splitlines()
+        self.assertIn("testgroup:x:5000:testdev", lines)
+        self.assertIn("audio:x:29:testdev", lines)
+        self.assertIn("video:x:27:other,testdev", lines)
+        self.assertIn("custom:x:999:someone", lines)
+        self.assertIn("tty:x:5:", lines)
+        self.assertIn("newgrp:!:46:testdev", lines)
+        self.assertEqual(1, sum(x.startswith("testgroup:") for x in lines))
+
+    def testInitGroupExistingOutGroupSkipsConflictingGid(self) -> None:
+        """Verify merging skips a new group whose GID already exists."""
+        group_path = Path(self.chroot.full_path("/etc/group"))
+        osutils.SafeMakedirs(group_path.parent)
+        group_path.write_text("root::0:\nnewgrp:!:46:\n", encoding="utf-8")
+        out_group = self.chroot.out_path / "sdk" / "group"
+        osutils.WriteFile(
+            out_group,
+            "testgroup:x:5000:testdev\nroot::0:\nexisting:x:46:other\n",
+            makedirs=True,
+        )
+
+        with self.assertLogs(level="WARNING") as logs:
+            self.creater.init_group(
+                user="testdev", group="testgroup", gid=5000, groups={"newgrp"}
+            )
+
+        lines = out_group.read_text(encoding="utf-8").splitlines()
+        self.assertIn("existing:x:46:other", lines)
+        self.assertFalse(any(x.startswith("newgrp:") for x in lines))
+        self.assertTrue(
+            any("newgrp" in msg and "46" in msg for msg in logs.output)
+        )
+
+    def testInitGroupExistingOutGroupIdempotent(self) -> None:
+        """Verify init_group does not rewrite an up-to-date out/sdk/group."""
+        group_path = Path(self.chroot.full_path("/etc/group"))
+        osutils.SafeMakedirs(group_path.parent)
+        group_path.write_text("root::0:\naudio:x:29:\n", encoding="utf-8")
+        out_group = self.chroot.out_path / "sdk" / "group"
+        osutils.WriteFile(
+            out_group,
+            "testgroup:x:5000:testdev\nroot::0:\naudio:x:29:testdev\n",
+            makedirs=True,
+        )
+
+        write_mock = self.PatchObject(
+            osutils, "WriteFile", wraps=osutils.WriteFile
+        )
+        self.creater.init_group(
+            user="testdev", group="testgroup", gid=5000, groups={"audio"}
+        )
+
+        written_paths = [
+            Path(call.args[0]) for call in write_mock.call_args_list
+        ]
+        self.assertNotIn(out_group, written_paths)
+
 
 class UpdateUserGroupsTests(cros_test_lib.MockTempDirTestCase):
     """Tests for UpdateUserGroups."""
@@ -921,7 +1004,7 @@ class UpdateUserGroupsTests(cros_test_lib.MockTempDirTestCase):
         )
         after_first = self.group_file.read_text(encoding="utf-8")
 
-        write_mock = self.PatchObject(Path, "write_text", autospec=True)
+        write_mock = self.PatchObject(osutils, "WriteFile", autospec=True)
         cros_sdk_lib.UpdateUserGroups(
             self.group_file, user="testuser", groups={"audio"}
         )
@@ -967,7 +1050,7 @@ class UpdateUserGroupsTests(cros_test_lib.MockTempDirTestCase):
         """Verify entries without exactly four fields are left untouched."""
         malformed = "dialout:!:20\nplugdev:!:46::extra\n"
         self.group_file.write_text(malformed, encoding="utf-8")
-        write_mock = self.PatchObject(Path, "write_text", autospec=True)
+        write_mock = self.PatchObject(osutils, "WriteFile", autospec=True)
 
         cros_sdk_lib.UpdateUserGroups(
             self.group_file, user="testuser", groups={"dialout", "plugdev"}

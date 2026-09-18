@@ -1448,6 +1448,16 @@ class ChrootCreator:
 
         UpdateUserGroups(path, user=user, groups=groups)
 
+        # On `cros_sdk --update`, out/sdk/group persists across chroot
+        # replacement, so MountChrootPaths will bind-mount it instead of
+        # copying the fresh chroot/etc/group. Merge missing groups from the
+        # updated SDK and refresh DEFGROUPS memberships now, under cros_sdk's
+        # exclusive chroot.lock() write lock.
+        out_group = self.chroot.out_path / "sdk" / "group"
+        if out_group.exists():
+            _MergeGroupFile(path, out_group)
+            UpdateUserGroups(out_group, user=user, groups=groups)
+
     def init_user_home(self, home: Path, uid: int, gid: int) -> None:
         """Initialize the user's /home dir."""
         shutil.copytree(self.chroot.full_path("/etc/skel"), home)
@@ -1631,6 +1641,41 @@ def CreateChroot(*args, **kwargs) -> None:
     ChrootCreator(*args, **kwargs).run()
 
 
+def _MergeGroupFile(src_path: Path, dst_path: Path) -> None:
+    """Append groups from |src_path| that are missing from |dst_path|."""
+    src_lines = src_path.read_text(encoding="utf-8").splitlines()
+    dst_lines = dst_path.read_text(encoding="utf-8").splitlines()
+
+    existing_names: set[str] = set()
+    existing_gids: set[str] = set()
+    for line in dst_lines:
+        entry = line.split(":")
+        if len(entry) == 4:
+            existing_names.add(entry[0])
+            existing_gids.add(entry[2])
+
+    added = False
+    for line in src_lines:
+        entry = line.split(":")
+        if len(entry) != 4 or entry[0] in existing_names:
+            continue
+        if entry[2] in existing_gids:
+            logging.warning(
+                "%s: skipping group %r (gid %s already exists)",
+                dst_path,
+                entry[0],
+                entry[2],
+            )
+            continue
+        dst_lines.append(line)
+        existing_names.add(entry[0])
+        existing_gids.add(entry[2])
+        added = True
+
+    if added:
+        osutils.WriteFile(dst_path, "\n".join(dst_lines) + "\n", atomic=True)
+
+
 def UpdateUserGroups(
     group_path: Union[str, os.PathLike],
     user: Optional[str] = None,
@@ -1640,6 +1685,8 @@ def UpdateUserGroups(
 
     Adding a member the file already lists would be a no-op, so skip the write
     entirely in that case and leave the file untouched.
+
+    Write via atomic rename, so |group_path| must not be actively bind-mounted.
 
     Args:
         group_path: Path to the /etc/group file to modify.
@@ -1672,7 +1719,7 @@ def UpdateUserGroups(
                 modified = True
 
     if modified:
-        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        osutils.WriteFile(path, "\n".join(lines) + "\n", atomic=True)
 
 
 class ChrootEnteror:
