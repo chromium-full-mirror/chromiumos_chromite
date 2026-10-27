@@ -13,7 +13,7 @@ import sys
 from typing import Any, Final, Optional
 
 
-MIN_PYTHON_VERSION = (3, 9)
+MIN_PYTHON_VERSION = (3, 10)
 assert sys.version_info >= MIN_PYTHON_VERSION, (
     "Chromite requires Python %s.%s+" % MIN_PYTHON_VERSION
 )
