@@ -17,7 +17,7 @@ from chromite.licensing import licenses_lib
 # pylint: disable=protected-access
 
 
-class LicenseLibTest(cros_test_lib.TempDirTestCase):
+class LicenseLibTest(cros_test_lib.MockTempDirTestCase):
     """Limited tests for license_lib."""
 
     LICENSE_PUBLIC = "Gentoo Package Stock"
@@ -642,3 +642,80 @@ pycryptodome-3.7.3-python3_6/pycryptodome.egg-info/PKG-INFO:\\n\\
                 "version": "3.7.3",
             },
         )
+
+    def testLoadPackageDump(self) -> None:
+        """Verify LoadPackageDump resolves stock/overlay licenses and flags."""
+        sysroot = self.tempdir / "build" / "foo"
+        overlay_foo = self.tempdir / "src" / "overlays" / "overlay-foo"
+        osutils.WriteFile(
+            sysroot / "etc" / "make.conf",
+            f'PORTDIR_OVERLAY="{overlay_foo}"\n',
+            makedirs=True,
+        )
+        orig_get_dirs = licenses_lib._GetLicenseDirectories
+        self.PatchObject(
+            licenses_lib,
+            "_GetLicenseDirectories",
+            side_effect=lambda **kw: orig_get_dirs(
+                **{**kw, "buildroot": self.tempdir}
+            ),
+        )
+
+        dump_path = self.tempdir / "license.json"
+
+        def load_dump(pkg: str, **overrides) -> licenses_lib.Licensing:
+            dump = {
+                "license_names": [],
+                "license_text_scanned": [],
+                "homepages": [],
+                "skip": False,
+                "tainted": False,
+                **overrides,
+            }
+            dump_path.write_text(json.dumps(dump), encoding="utf-8")
+            lic = licenses_lib.Licensing(str(sysroot), [], False)
+            lic.LoadPackageDump(pkg, dump_path)
+            return lic
+
+        # Stock (TPL) + sysroot custom overlay (FTL) + scanned text.
+        lic = load_dump(
+            "chromeos-base/foo-dlc-1.0-r1",
+            license_names=["TPL", "FTL"],
+            license_text_scanned=["Scanned BSD notice"],
+        )
+        combined = "\n".join(next(iter(lic.GenerateLicenseText().values())))
+        for expected in (
+            "Scanned BSD notice",
+            "Gentoo Package Stock License TPL",
+            "Third Party License",
+            "Custom License FTL",
+            "Fake Test License",
+        ):
+            self.assertIn(expected, combined)
+
+        # skip=True omits the package; tainted=True records tainted_pkgs and
+        # skips collapsing shared license_names.
+        self.assertEqual(
+            load_dump(
+                "chromeos-base/skip-dlc-1.0-r1", skip=True
+            ).GenerateLicenseText(),
+            {},
+        )
+        tainted_lic = load_dump(
+            "chromeos-base/tainted-dlc-1.0-r1",
+            license_names=["TPL"],
+            license_text_scanned=["Tainted notice"],
+            tainted=True,
+        )
+        self.assertEqual(
+            tainted_lic.tainted_pkgs, ["chromeos-base/tainted-dlc-1.0-r1"]
+        )
+        tainted_txt = "\n".join(
+            next(iter(tainted_lic.GenerateLicenseText().values()))
+        )
+        self.assertIn("Tainted notice", tainted_txt)
+        self.assertNotIn("Third Party License", tainted_txt)
+
+        # Banned licenses raise PackageLicenseError.
+        with self.assertRaises(licenses_lib.PackageLicenseError):
+            load_dump("chromeos-base/bad-dlc-1.0-r1", license_names=["AGPL-3"])

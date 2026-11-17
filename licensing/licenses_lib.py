@@ -1105,8 +1105,8 @@ class Licensing:
     def sorted_licenses(self):
         return sorted(self.licenses, key=lambda x: x.lower())
 
-    def _LoadLicenseDump(self, pkg) -> None:
-        save_file = pkg.license_dump_path
+    def _LoadLicenseDump(self, pkg, save_file: Optional[Path] = None) -> None:
+        save_file = save_file or pkg.license_dump_path
         logging.debug("Getting license from %s for %s", save_file, pkg.name)
         with open(save_file, "rb") as fp:
             dump = json.load(fp)
@@ -1114,6 +1114,17 @@ class Licensing:
             if isinstance(pkg.__dict__[key], set):
                 value = set(value)
             pkg.__dict__[key] = value
+
+    def LoadPackageDump(self, fullnamerev: str, save_file: Path) -> None:
+        """Load a pre-generated license.json dump for |fullnamerev|."""
+        pkg = PackageInfo(self.sysroot, fullnamerev)
+        self._LoadLicenseDump(pkg, save_file)
+        # Mirror ProcessPackageLicenses validation without requiring an
+        # installed var/db/pkg entry.
+        if pkg.tainted:
+            self.tainted_pkgs.append(fullnamerev)
+        _CheckForKnownBadLicenses(pkg.fullnamerev, pkg.license_names)
+        self.packages[fullnamerev] = pkg
 
     def LicensedPackages(self, license_name):
         """Return list of packages using a given license."""

@@ -4,15 +4,18 @@
 
 """Library to generate a DLC (Downloadable Content) artifact."""
 
+import contextlib
 import functools
 import hashlib
 import json
 import logging
 import math
 import os
+from pathlib import Path
 import re
 import shutil
-from typing import Any, Callable, Optional
+import stat
+from typing import Any, Callable, Iterator, Optional
 import zlib
 
 from chromite.lib import build_target_lib
@@ -115,6 +118,35 @@ ZSTD_COMP_LEVEL_OPT = "-Xcompression-level"
 
 # Compression level for zstd
 ZSTD_MAX_COMP_LEVEL = "22"
+
+# Per-DLC resource bounds when parallel_emerge packs many DLCs concurrently.
+_BUILDDIR_MKSQUASHFS_ARGS = ("-processors", "2", "-mem", "256M")
+_BUILDDIR_UNSQUASHFS_ARGS = (
+    "-processors",
+    "2",
+    "-data-queue",
+    "64",
+    "-frag-queue",
+    "64",
+)
+
+
+@contextlib.contextmanager
+def _WritableTempDir(prefix: str = "dlc_") -> Iterator[Path]:
+    """TempDir that restores owner rwx on non-symlink dirs before teardown."""
+    with osutils.TempDir(prefix=prefix) as temp_dir:
+        temp_path = Path(temp_dir)
+        try:
+            yield temp_path
+        finally:
+            temp_path.chmod(temp_path.stat().st_mode | 0o700)
+            for root, dirnames, _ in os.walk(temp_path):
+                for dirname in dirnames:
+                    subdir = Path(root, dirname)
+                    st = subdir.lstat()
+                    if stat.S_ISDIR(st.st_mode):
+                        subdir.chmod(st.st_mode | 0o700)
+
 
 # Predefined salts.
 _SHORT_SALT = "1337D00D"
@@ -735,6 +767,7 @@ class DlcGenerator:
         src_dir: str = None,
         reproducible: bool = False,
         license_file: os.PathLike = None,
+        builddir: Optional[Path] = None,
     ) -> None:
         """Object initializer.
 
@@ -747,16 +780,23 @@ class DlcGenerator:
             reproducible: Generates a completely reproducible squash image that
                 produces identical bits each gen. (Only applicable to squashfs)
             license_file: Optional license file, but required for prebuilt DLCs.
+            builddir: Optional Portage PORTAGE_BUILDDIR when packing inside
+                the unprivileged ebuild sandbox during build-packages.
         """
-        # Use a temporary directory to avoid having to use sudo every time we
-        # write into the build directory.
-        self.temp_root = osutils.TempDir(prefix="dlc", sudo_rm=True)
         self.src_dir = src_dir
         self.sysroot = sysroot
         self.board = board
         self.ebuild_params = ebuild_params
         self.reproducible = reproducible
         self.license_file = license_file
+        self.builddir = builddir
+        # Portage stages installed files under ${PORTAGE_BUILDDIR}/image (${D}).
+        self.install_root = builddir / "image" if builddir else None
+        # Stage generated artifacts in a temp dir so build-image avoids per-file
+        # sudo writes and build-packages keeps ${D} untouched if packing fails.
+        self.temp_root = osutils.TempDir(
+            prefix="dlc", sudo_rm=not self.install_root
+        )
 
         build_dir = (
             DLC_BUILD_DIR_SCALED if ebuild_params.scaled else DLC_BUILD_DIR
@@ -764,7 +804,7 @@ class DlcGenerator:
         # If the client is not overriding the src_dir, use the default one.
         if not self.src_dir:
             self.src_dir = os.path.join(
-                self.sysroot,
+                self.install_root or self.sysroot,
                 build_dir,
                 self.ebuild_params.dlc_id,
                 self.ebuild_params.dlc_package,
@@ -795,15 +835,30 @@ class DlcGenerator:
         )
 
     def CopyTempContentsToBuildDir(self) -> None:
-        """Copy the temp files to the build directory using sudo."""
-        src = self.temp_root.tempdir.rstrip("/") + "/."
-        dst = self.sysroot
+        """Copy the temp files to the build directory."""
+        src = str(self.temp_root.tempdir).rstrip("/") + "/."
+        dst = self.install_root or self.sysroot
         logging.debug(
             "Copy files from temporary directory (%s) to build directory (%s).",
             src,
             dst,
         )
-        cros_build_lib.sudo_run(["cp", "-dR", src, dst])
+        if self.install_root:
+            # Copy only the generated artifacts into <id>/<pkg>/ so we never
+            # copystat TempDir's 0o700 mode onto ${D} (install_root).
+            rel_image_dir = os.path.relpath(
+                self.image_dir, self.temp_root.tempdir
+            )
+            dst_pkg_dir = self.install_root / rel_image_dir
+            dst_pkg_dir.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(self.dest_image, dst_pkg_dir / DLC_IMAGE)
+            shutil.copytree(
+                self.meta_dir,
+                dst_pkg_dir / DLC_TMP_META_DIR,
+                dirs_exist_ok=True,
+            )
+        else:
+            cros_build_lib.sudo_run(["cp", "-dR", src, dst])
 
     def CopyArtifactsToOutput(self, image: os.PathLike, output: str) -> None:
         """Copy the artifacts to the output directory."""
@@ -892,7 +947,7 @@ class DlcGenerator:
 
     def CreateSquashfsImage(self) -> None:
         """Create a squashfs image."""
-        with osutils.TempDir(prefix="dlc_") as temp_dir:
+        with _WritableTempDir(prefix="dlc_") as temp_dir:
             squashfs_root = os.path.join(temp_dir, "squashfs-root")
             self.SetupDlcImageFiles(squashfs_root)
 
@@ -902,24 +957,28 @@ class DlcGenerator:
                 self.dest_image,
                 "-4k-align",
                 "-noappend",
+                # Replaces SquashOwnerships's chown 0:0 without sudo.
+                "-all-root",
                 "-comp",
                 ZSTD_COMP_NAME,
                 ZSTD_COMP_LEVEL_OPT,
                 ZSTD_MAX_COMP_LEVEL,
             ]
+            # Bound per-package threads/RAM under parallel_emerge.
+            if self.builddir:
+                mksquashfs.extend(_BUILDDIR_MKSQUASHFS_ARGS)
+            # SquashOwnerships always zeroed file mtimes (-all-time 0); only
+            # the superblock timestamp (-mkfs-time 0) depends on reproducible.
             if self.reproducible:
-                mksquashfs.extend(
-                    [
-                        "-mkfs-time",
-                        "0",
-                        "-all-time",
-                        "0",
-                    ]
-                )
+                mksquashfs.extend(["-mkfs-time", "0"])
+            mksquashfs.extend(["-all-time", "0"])
 
             ret = cros_build_lib.run(
                 mksquashfs,
                 capture_output=True,
+                # Portage exports SOURCE_DATE_EPOCH during build-packages,
+                # which mksquashfs rejects alongside -mkfs-time / -all-time.
+                clear_env=["SOURCE_DATE_EPOCH"],
             )
             logging.debug(ret.stdout)
 
@@ -941,16 +1000,12 @@ class DlcGenerator:
                     "unsquashfs",
                     "-d",
                     squashfs_out,
+                    *(_BUILDDIR_UNSQUASHFS_ARGS if self.builddir else ()),
                     self.dest_image,
                 ],
                 capture_output=True,
             )
             logging.debug(ret.stdout)
-
-            # We changed the ownership and permissions of the squashfs_root
-            # directory. Now we need to remove it manually.
-            osutils.RmDir(squashfs_root, sudo=True)
-            osutils.RmDir(squashfs_out, sudo=True)
 
     def SetupDlcImageFiles(self, dlc_dir: str, sudo: bool = False) -> None:
         """Prepares the directory dlc_dir with all the files a DLC needs.
@@ -977,7 +1032,10 @@ class DlcGenerator:
         self.PrepareLsbRelease(dlc_dir, sudo=sudo)
         self.AddLicensingFile(dlc_dir, sudo=sudo)
         self.CollectExtraResources(dlc_dir, sudo=sudo)
-        self.SquashOwnerships(dlc_dir)
+        # Only ext2/ext4 loop mounts (sudo=True) need SquashOwnerships;
+        # squashfs normalizes ownership and mtimes via mksquashfs flags.
+        if sudo:
+            self.SquashOwnerships(dlc_dir)
 
     def PrepareLsbRelease(self, dlc_dir: str, sudo: bool = False) -> None:
         """Prepare the file /etc/lsb-release in the DLC module.
@@ -1042,7 +1100,9 @@ class DlcGenerator:
             Error: if license file is missing.
         """
         license_path = os.path.join(dlc_dir, LICENSE)
-        if self.board == MAGIC_BOARD:
+        # Out-of-band prebuilt DLCs supply license_file directly; builddir
+        # builds also use MAGIC_BOARD, so fall through to license.json.
+        if self.board == MAGIC_BOARD and not self.builddir:
             if not self.license_file or not os.path.exists(self.license_file):
                 raise Error("License file missing")
             if sudo:
@@ -1062,12 +1122,21 @@ class DlcGenerator:
         if not self.ebuild_params.fullnamerev:
             return
 
-        sysroot = build_target_lib.get_default_sysroot_path(self.board)
-        licensing = licenses_lib.Licensing(
-            sysroot, [self.ebuild_params.fullnamerev], True
-        )
-        licensing.LoadPackageInfo()
-        licensing.ProcessPackageLicenses()
+        if self.builddir:
+            # During build-packages, the package is not installed under
+            # var/db/pkg yet; load the dump from gen-package-licenses.sh.
+            licensing = licenses_lib.Licensing(self.sysroot, [], False)
+            licensing.LoadPackageDump(
+                self.ebuild_params.fullnamerev,
+                self.builddir / "build-info" / "license.json",
+            )
+        else:
+            sysroot = build_target_lib.get_default_sysroot_path(self.board)
+            licensing = licenses_lib.Licensing(
+                sysroot, [self.ebuild_params.fullnamerev], True
+            )
+            licensing.LoadPackageInfo()
+            licensing.ProcessPackageLicenses()
         licenses = licensing.GenerateLicenseText()
         # The first (and only) item contains the values for |self.fullnamerev|.
         if licenses:
@@ -1303,14 +1372,15 @@ class DlcGenerator:
 
         # Now that the image was successfully generated, delete
         # |ebuild_params_path| to indicate that the image in the build directory
-        # is in sync with the files installed during the build_package phase.
+        # is in sync with the files installed during the build_package phase
+        # (and so build-image skips repacking DLCs packed in build-packages).
         ebuild_params_path = EbuildParams.GetParamsPath(
-            self.sysroot,
+            str(self.install_root) if self.install_root else self.sysroot,
             self.ebuild_params.dlc_id,
             self.ebuild_params.dlc_package,
             self.ebuild_params.scaled,
         )
-        osutils.SafeUnlink(ebuild_params_path, sudo=True)
+        osutils.SafeUnlink(ebuild_params_path, sudo=not self.install_root)
 
     def ExternalGenerateDLC(self, output: str) -> DlcArtifacts:
         """Generate the DLC artifacts from external / non-SDK builds
@@ -2043,3 +2113,37 @@ def ValidateDlcIdentifier(name) -> None:
     if errors:
         msg = "%s is invalid:\n%s" % (name, "\n".join(errors))
         raise Error(msg)
+
+
+def PackScaledPackageDlcs(
+    builddir: Path,
+    sysroot: Path,
+    reproducible: bool = True,
+) -> None:
+    """Packs scaled squashfs DLC images in ${PORTAGE_BUILDDIR}/image."""
+    scaled_dir = builddir / "image" / DLC_BUILD_DIR_SCALED
+    pkg_install_mask = builddir / "build-info" / "PKG_INSTALL_MASK"
+    # glob() returns empty when scaled_dir does not exist (non-DLC packages).
+    for params_path in sorted(scaled_dir.glob(f"*/*/{EBUILD_PARAMETERS}")):
+        params = EbuildParams(**json.loads(params_path.read_bytes()))
+        # Portage's unprivileged ebuild sandbox cannot loop-mount ext2/ext4
+        # images; leave them (only test DLCs) for build-image.
+        if params.fs_type != SQUASHFS_TYPE:
+            continue
+        params.VerifyDlcParameters()
+        DlcGenerator(
+            ebuild_params=params,
+            sysroot=str(sysroot),
+            # Scaled DLCs are board-agnostic; MAGIC_BOARD skips board APPID
+            # (etc/lsb-release) and update_engine.conf collection.
+            board=MAGIC_BOARD,
+            reproducible=reproducible,
+            builddir=builddir,
+        ).GenerateDLC()
+        # Mask root/ from the binary package only after GenerateDLC() succeeds
+        # so skipped or reverted hooks never publish binpkgs missing both.
+        mask_entry = (
+            f"\n/{DLC_BUILD_DIR_SCALED}/{params.dlc_id}/"
+            f"{params.dlc_package}/root\n"
+        )
+        osutils.WriteFile(pkg_install_mask, mask_entry, mode="a", makedirs=True)

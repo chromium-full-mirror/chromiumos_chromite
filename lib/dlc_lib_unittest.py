@@ -7,6 +7,7 @@
 import itertools
 import json
 import os
+import stat
 import string
 from unittest import mock
 
@@ -19,6 +20,7 @@ from chromite.lib import dlc_lib
 from chromite.lib import osutils
 from chromite.lib import parallel_unittest
 from chromite.lib import partial_mock
+from chromite.scripts import build_dlc
 from chromite.scripts import cros_set_lsb_release
 
 
@@ -585,6 +587,7 @@ class DlcGeneratorTest(
         self.assertCommandContains(["/sbin/mkfs.ext2", "-b", "4096"])
         self.assertCommandContains(["/sbin/e2fsck", "-y", "-f"])
         self.assertCommandContains(["/sbin/resize2fs", "-M"])
+        self.assertCommandContains(["chown", "-R", "0:0"])
         self.assertCommandContains(
             [
                 "cp",
@@ -616,6 +619,7 @@ class DlcGeneratorTest(
         )
         self.assertCommandContains(["/sbin/e2fsck", "-y", "-f"])
         self.assertCommandContains(["/sbin/resize2fs", "-M"])
+        self.assertCommandContains(["chown", "-R", "0:0"])
         self.assertCommandContains(
             [
                 "cp",
@@ -645,11 +649,18 @@ class DlcGeneratorTest(
                 "mksquashfs",
                 "-4k-align",
                 "-noappend",
+                "-all-root",
                 "-comp",
                 dlc_lib.ZSTD_COMP_NAME,
                 dlc_lib.ZSTD_COMP_LEVEL_OPT,
                 dlc_lib.ZSTD_MAX_COMP_LEVEL,
-            ]
+                "-all-time",
+                "0",
+            ],
+            clear_env=["SOURCE_DATE_EPOCH"],
+        )
+        self.assertCommandContains(
+            ["mksquashfs", "-processors"], expected=False
         )
         self.assertCommandContains(
             [
@@ -766,6 +777,22 @@ class DlcGeneratorTest(
         self.assertEqual(
             osutils.ReadFile(os.path.join(self.tempdir, "build_root", ue_conf)),
             "foo-content",
+        )
+
+    def testAddLicensingFileMagicBoard(self) -> None:
+        """Verify out-of-band MAGIC_BOARD without builddir uses license_file."""
+        gen = self.GetDlcGenerator()
+        gen.board = dlc_lib.MAGIC_BOARD
+        license_src = self.tempdir / "custom_license.txt"
+        license_src.write_text("Prebuilt license notice", encoding="utf-8")
+        gen.license_file = license_src
+        dlc_dir = self.tempdir / "dlc_dir"
+        dlc_dir.mkdir()
+
+        gen.AddLicensingFile(str(dlc_dir))
+        self.assertEqual(
+            (dlc_dir / dlc_lib.LICENSE).read_text(encoding="utf-8"),
+            "Prebuilt license notice",
         )
 
     def testGetImageloaderJsonContent(self) -> None:
@@ -1945,3 +1972,191 @@ class BuildDlcsTest(cros_test_lib.MockTempDirTestCase):
         copy_mock.assert_called_once_with(
             img_path, os.path.join(install_root, _ID, _PACKAGE)
         )
+
+
+class PackScaledPackageDlcsTest(cros_test_lib.RunCommandTempDirTestCase):
+    """Tests for PackScaledPackageDlcs and --pack-scaled-builddir."""
+
+    def _SetupBuilddir(self, dlcs, check_license: bool = False):
+        """Stage build-info/license.json, DLC dirs, and mksquashfs/verity."""
+        builddir = self.tempdir / "builddir"
+        osutils.WriteFile(
+            builddir / "build-info" / "license.json",
+            json.dumps(
+                {
+                    "license_names": [],
+                    "license_text_scanned": ["Custom BSD text"],
+                    "homepages": [],
+                    "skip": False,
+                    "tainted": None,
+                }
+            ),
+            makedirs=True,
+        )
+        for dlc_id, fs_type, blocks, readonly_subdir in dlcs:
+            root_dir = (
+                builddir
+                / "image"
+                / dlc_lib.DLC_BUILD_DIR_SCALED
+                / dlc_id
+                / _PACKAGE
+                / "root"
+            )
+            osutils.WriteFile(root_dir / "payload.bin", "data", makedirs=True)
+            if readonly_subdir:
+                ro_dir = root_dir / "ro_dir"
+                osutils.WriteFile(ro_dir / "nested.bin", "ro", makedirs=True)
+                os.chmod(ro_dir, 0o555)
+                self.addCleanup(os.chmod, ro_dir, 0o755)
+            dlc_lib.EbuildParams(
+                dlc_id=dlc_id,
+                dlc_package=_PACKAGE,
+                fs_type=fs_type,
+                pre_allocated_blocks=blocks,
+                version=_VERSION,
+                name=_NAME,
+                description=_DESCRIPTION,
+                preload=False,
+                mount_file_required=False,
+                scaled=True,
+                fullnamerev="chromeos-base/test-dlc-1.0-r1",
+            ).StoreDlcParameters(
+                install_root_dir=str(builddir / "image"), sudo=False
+            )
+        # Match Portage's ${D} mode so tests catch copystat regressions.
+        os.chmod(builddir / "image", 0o755)
+
+        def fake_mksquashfs(cmd, *_a, **_kw):
+            if check_license:
+                self.assertIn(
+                    "Custom BSD text",
+                    osutils.ReadFile(os.path.join(cmd[1], dlc_lib.LICENSE)),
+                )
+            osutils.WriteFile(cmd[2], b"\0" * (_BLOCK_SIZE * 2), mode="wb")
+
+        def fake_verity(cmd, *_a, **_kw):
+            hashtree = next(
+                a.split("=", 1)[1] for a in cmd if a.startswith("--hashtree=")
+            )
+            osutils.WriteFile(hashtree, b"h", mode="wb")
+
+        self.rc.AddCmdResult(
+            partial_mock.ListRegex("mksquashfs .* -all-root"),
+            side_effect=fake_mksquashfs,
+        )
+        self.rc.AddCmdResult(
+            partial_mock.In("verity"),
+            stdout="0 16 verity payload=ROOT_DEV hashtree=HASH_DEV",
+            side_effect=fake_verity,
+        )
+        return builddir
+
+    def testPacksSquashfsAndSkipsExt4WithoutSudo(self) -> None:
+        """Verify squashfs scaled DLCs pack without sudo and ext4 skips."""
+        builddir = self._SetupBuilddir(
+            [
+                (
+                    "scaled-sq",
+                    dlc_lib.SQUASHFS_TYPE,
+                    _PRE_ALLOCATED_BLOCKS,
+                    True,
+                ),
+                (
+                    "scaled-ext4",
+                    dlc_lib.EXT4_TYPE,
+                    _PRE_ALLOCATED_BLOCKS,
+                    False,
+                ),
+            ],
+            check_license=True,
+        )
+        mask_path = builddir / "build-info" / "PKG_INSTALL_MASK"
+        mask_path.write_text("/usr/lib/debug", encoding="utf-8")
+
+        with mock.patch.object(
+            cros_build_lib,
+            "sudo_run",
+            side_effect=AssertionError("unexpected sudo_run"),
+        ):
+            dlc_lib.PackScaledPackageDlcs(builddir, self.tempdir / "sysroot")
+
+        scaled_root = builddir / "image" / dlc_lib.DLC_BUILD_DIR_SCALED
+        sq_pkg = scaled_root / "scaled-sq" / _PACKAGE
+        ext4_pkg = scaled_root / "scaled-ext4" / _PACKAGE
+        self.assertEqual(
+            stat.S_IMODE((builddir / "image").stat().st_mode), 0o755
+        )
+        self.assertExists(sq_pkg / dlc_lib.DLC_IMAGE)
+        self.assertExists(
+            sq_pkg / dlc_lib.DLC_TMP_META_DIR / dlc_lib.IMAGELOADER_JSON
+        )
+        self.assertNotExists(sq_pkg / dlc_lib.EBUILD_PARAMETERS)
+        self.assertNotExists(ext4_pkg / dlc_lib.DLC_IMAGE)
+        self.assertNotExists(ext4_pkg / dlc_lib.DLC_TMP_META_DIR)
+        self.assertExists(ext4_pkg / dlc_lib.EBUILD_PARAMETERS)
+        self.assertEqual(
+            mask_path.read_text(encoding="utf-8").split(),
+            [
+                "/usr/lib/debug",
+                f"/{dlc_lib.DLC_BUILD_DIR_SCALED}/scaled-sq/{_PACKAGE}/root",
+            ],
+        )
+        self.assertCommandContains(
+            ["mksquashfs", "-all-root", "-processors", "2", "-mem", "256M"],
+            clear_env=["SOURCE_DATE_EPOCH"],
+        )
+        self.assertCommandContains(
+            [
+                "unsquashfs",
+                "-processors",
+                "2",
+                "-data-queue",
+                "64",
+                "-frag-queue",
+                "64",
+            ]
+        )
+
+    def testFailureAtomicityAndReadonlyCleanup(self) -> None:
+        """Verify packing failures clean up 0555 temp dirs and leave ${D}."""
+        # Allocate 1 block so VerifyImageSize fails after the 2-block image.
+        builddir = self._SetupBuilddir(
+            [("scaled-sq", dlc_lib.SQUASHFS_TYPE, 1, True)]
+        )
+        with self.assertRaises(ValueError):
+            dlc_lib.PackScaledPackageDlcs(builddir, self.tempdir / "sysroot")
+
+        sq_pkg = (
+            builddir
+            / "image"
+            / dlc_lib.DLC_BUILD_DIR_SCALED
+            / "scaled-sq"
+            / _PACKAGE
+        )
+        self.assertNotExists(sq_pkg / dlc_lib.DLC_IMAGE)
+        self.assertNotExists(sq_pkg / dlc_lib.DLC_TMP_META_DIR)
+        self.assertExists(sq_pkg / dlc_lib.EBUILD_PARAMETERS)
+        self.assertNotExists(builddir / "build-info" / "PKG_INSTALL_MASK")
+
+    def testBuildDlcCliValidation(self) -> None:
+        """Verify --pack-scaled-builddir CLI validation and $SYSROOT env."""
+        builddir = self.tempdir / "builddir"
+        (builddir / "image").mkdir(parents=True)
+        sysroot_env = self.tempdir / "env_sysroot"
+        pack_mock = self.PatchObject(dlc_lib, "PackScaledPackageDlcs")
+
+        with mock.patch.dict(os.environ, {"SYSROOT": str(sysroot_env)}):
+            build_dlc.main([f"--pack-scaled-builddir={builddir}"])
+        pack_mock.assert_called_once_with(
+            builddir, sysroot_env, reproducible=True
+        )
+
+        for bad_argv in (
+            [f"--pack-scaled-builddir={self.tempdir / 'missing'}"],
+            ["--pack-scaled-builddir="],
+            ["--pack-scaled-builddir", ""],
+            [f"--pack-scaled-builddir={builddir}", "--build-package"],
+            [f"--pack-scaled-builddir={builddir}", "--id=foo"],
+        ):
+            with self.assertRaises(SystemExit):
+                build_dlc.main(bad_argv)

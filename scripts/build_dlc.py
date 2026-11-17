@@ -5,6 +5,8 @@
 """Script to generate a DLC (Downloadable Content) artifact."""
 
 import logging
+import os
+from pathlib import Path
 
 from chromite.lib import commandline
 from chromite.lib import dlc_lib
@@ -46,6 +48,12 @@ def GetParser():
             "src/build/images/<board>/latest."
         )
         % (dlc_lib.DLC_BUILD_DIR, dlc_lib.DLC_META_DIR),
+    )
+    parser.add_argument(
+        "--pack-scaled-builddir",
+        type="path",
+        metavar="DIR",
+        help="Pack scaled squashfs DLCs inside Portage PORTAGE_BUILDDIR.",
     )
     parser.add_bool_argument(
         "--reproducible-image",
@@ -237,6 +245,37 @@ def main(argv) -> None:
     parser = GetParser()
     opts = parser.parse_args(argv)
     opts.freeze()
+
+    # Invoked from Portage install_hooks (z-build-dlc.sh) after dlc_src_install
+    # (--build-package), estrip, and gen-package-licenses.sh have run. Packs
+    # scaled squashfs DLCs in ${PORTAGE_BUILDDIR}/image into dlc.img + meta/
+    # from their staged ebuild_parameters.json before the binary package is
+    # archived, so build-image does not need to repack them.
+    if opts.pack_scaled_builddir is not None:
+        if any(
+            getattr(opts, f)
+            for f in (
+                "build_package",
+                "id",
+                "board",
+                "install_root_dir",
+                "src_dir",
+                "rootfs",
+                "stateful",
+            )
+        ):
+            parser.error("--pack-scaled-builddir conflicts with other flags.")
+        if not (opts.pack_scaled_builddir / "image").is_dir():
+            parser.error(
+                f"Invalid --pack-scaled-builddir: {opts.pack_scaled_builddir}"
+            )
+        dlc_lib.PackScaledPackageDlcs(
+            opts.pack_scaled_builddir,
+            Path(opts.sysroot or os.environ.get("SYSROOT") or "/"),
+            reproducible=opts.reproducible_image,
+        )
+        return
+
     per_dlc_req_args = ["id"]
     per_dlc_invalid_args = []
     if opts.build_package:
