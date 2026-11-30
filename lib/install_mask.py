@@ -18,6 +18,9 @@ DEFAULT = {
     "*.hpp",
     "*.h++",
     "*.hxx",
+    # Unused Python -O / -OO bytecode; Python falls back to .py if needed.
+    "*.opt-1.pyc",
+    "*.opt-2.pyc",
     "*.proto",
     "*.rlib",
     "*/.keep*",
