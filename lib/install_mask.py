@@ -64,6 +64,8 @@ DEFAULT = {
     "/usr/share/cups/drv",
     "/usr/share/doc",
     "/usr/share/gettext",
+    # Build-time GObject Introspection XML; runtime uses .typelib files.
+    "/usr/share/gir-1.0",
     "/usr/share/gtk-2.0",
     "/usr/share/gtk-doc",
     "/usr/share/info",
