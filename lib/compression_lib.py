@@ -37,6 +37,7 @@ class CompressionType(enum.IntEnum):
     BZIP2 = 2
     XZ = 3
     ZSTD = 4
+    BROTLI = 5
 
     @classmethod
     def from_str(cls, s: str) -> Optional[CompressionType]:
@@ -53,6 +54,7 @@ class CompressionType(enum.IntEnum):
             "bz2": cls.BZIP2,
             "xz": cls.XZ,
             "zst": cls.ZSTD,
+            "br": cls.BROTLI,
         }
         if s:
             return _COMP_STR.get(s)
@@ -80,6 +82,7 @@ class CompressionType(enum.IntEnum):
             ".txz": cls.XZ,
             ".xz": cls.XZ,
             ".zst": cls.ZSTD,
+            ".br": cls.BROTLI,
         }
         return _COMP_EXT.get(ext, cls.NONE)
 
@@ -102,6 +105,8 @@ class CompressionType(enum.IntEnum):
         with path.open("rb") as f:
             data = f.read(6)
 
+        # Note: Brotli (RFC 7932) does not have magic bytes, so it cannot be
+        # detected by sniffing and callers should fall back to from_extension().
         MAGIC_TO_TYPE = (
             (b"BZh", cls.BZIP2),
             (b"\x1f\x8b", cls.GZIP),
@@ -165,6 +170,8 @@ def find_compressor(
         possible_progs = ["lbzip2", "pbzip2", "bzip2"]
     elif compression == CompressionType.ZSTD:
         return _ensure_pzstd()
+    elif compression == CompressionType.BROTLI:
+        possible_progs = ["brotli"]
     elif compression == CompressionType.NONE:
         return "cat"
     else:
@@ -471,6 +478,6 @@ def is_tarball(path: Union[Path, "os.PathLike[str]"]) -> bool:
         return True
 
     if len(suffixes) >= 2 and suffixes[-2] == ".tar":
-        return suffixes[-1] in (".bz2", ".gz", ".xz", ".zst")
+        return suffixes[-1] in (".br", ".bz2", ".gz", ".xz", ".zst")
 
     return suffixes[-1] in (".tbz2", ".tbz", ".tgz", ".txz")

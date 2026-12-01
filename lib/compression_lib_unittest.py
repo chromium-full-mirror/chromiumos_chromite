@@ -105,6 +105,10 @@ class TarballTests(cros_test_lib.TempDirTestCase):
                 tar_file_path, dir_path, compression=comp
             )
             cros_test_lib.VerifyTarball(tar_file_path, dir_structure)
+            extract_dir = self.tempdir / f"extract_{tar_file}"
+            extract_dir.mkdir()
+            compression_lib.extract_tarball(tar_file_path, extract_dir)
+            cros_test_lib.VerifyOnDiskHierarchy(extract_dir, dir_structure[1:])
 
     def test_extract_failure_with_missing_file(self) -> None:
         """Verify that stderr from tar is printed if in encounters an error."""
@@ -128,9 +132,52 @@ class TarballTests(cros_test_lib.TempDirTestCase):
 
 
 @pytest.mark.parametrize(
+    ["comp_str", "expected"],
+    [
+        ("", compression_lib.CompressionType.NONE),
+        ("gz", compression_lib.CompressionType.GZIP),
+        ("bz2", compression_lib.CompressionType.BZIP2),
+        ("xz", compression_lib.CompressionType.XZ),
+        ("zst", compression_lib.CompressionType.ZSTD),
+        ("br", compression_lib.CompressionType.BROTLI),
+        ("unknown", None),
+    ],
+)
+def test_compression_type_from_str(
+    comp_str: str, expected: compression_lib.CompressionType | None
+) -> None:
+    """Test CompressionType.from_str."""
+    assert compression_lib.CompressionType.from_str(comp_str) == expected
+
+
+@pytest.mark.parametrize(
+    ["filename", "expected"],
+    [
+        ("file.tar", compression_lib.CompressionType.NONE),
+        ("file.gz", compression_lib.CompressionType.GZIP),
+        ("file.tgz", compression_lib.CompressionType.GZIP),
+        ("file.bz2", compression_lib.CompressionType.BZIP2),
+        ("file.tbz2", compression_lib.CompressionType.BZIP2),
+        ("file.xz", compression_lib.CompressionType.XZ),
+        ("file.txz", compression_lib.CompressionType.XZ),
+        ("file.zst", compression_lib.CompressionType.ZSTD),
+        ("file.br", compression_lib.CompressionType.BROTLI),
+        ("file.tar.br", compression_lib.CompressionType.BROTLI),
+        ("file.txt", compression_lib.CompressionType.NONE),
+    ],
+)
+def test_compression_type_from_extension(
+    filename: str, expected: compression_lib.CompressionType
+) -> None:
+    """Test CompressionType.from_extension."""
+    assert compression_lib.CompressionType.from_extension(filename) == expected
+
+
+@pytest.mark.parametrize(
     ["filename", "is_tarball"],
     [
         ("file.tar", True),
+        ("file.tar.br", True),
         ("file.tar.bz2", True),
         ("file.tar.gz", True),
         ("file.tar.xz", True),
@@ -139,6 +186,7 @@ class TarballTests(cros_test_lib.TempDirTestCase):
         ("file.txz", True),
         ("file.txt", False),
         ("file.tart", False),
+        ("file.br", False),
         ("file.bz2", False),
     ],
 )
@@ -322,6 +370,20 @@ class FindCompressorTests(cros_test_lib.MockTempDirTestCase):
             compression_lib.CompressionType.ZSTD
         ) == str(fake_pzstd_path / "bin" / "pzstd")
 
+    def test_find_compressor_brotli(self) -> None:
+        """Test find_compressor with brotli."""
+        comps = ["brotli"]
+        self._test_comp(comps, compression_lib.CompressionType.BROTLI)
+
+    def test_find_compressor_brotli_not_found(self) -> None:
+        """Test find_compressor with missing brotli."""
+        self.assertEqual(
+            "brotli",
+            compression_lib.find_compressor(
+                compression_lib.CompressionType.BROTLI, root=self.tempdir
+            ),
+        )
+
     def test_find_compressor_none(self) -> None:
         """Test find_compressor for none type."""
         self.assertEqual(
@@ -423,3 +485,75 @@ class CompressFileTests(
             ],
             stdout=self.tempdir / "outfile",
         )
+
+    def test_compress_file_brotli(self) -> None:
+        """Test compress_file with brotli."""
+        self.PatchObject(
+            compression_lib, "find_compressor", return_value="<brotli comp>"
+        )
+
+        compression_lib.compress_file(
+            self.tempdir / "infile", self.tempdir / "outfile.br"
+        )
+
+        self.rc.assertCommandCalled(
+            ["<brotli comp>", "-c", "--", self.tempdir / "infile"],
+            stdout=self.tempdir / "outfile.br",
+        )
+
+    def test_compress_file_brotli_with_compression_level(self) -> None:
+        """Test compress_file with brotli with levels."""
+        self.PatchObject(
+            compression_lib, "find_compressor", return_value="<brotli comp>"
+        )
+
+        compression_lib.compress_file(
+            self.tempdir / "infile",
+            self.tempdir / "outfile.br",
+            compression_level=9,
+        )
+
+        self.rc.assertCommandCalled(
+            [
+                "<brotli comp>",
+                "-c",
+                "-9",
+                "--",
+                self.tempdir / "infile",
+            ],
+            stdout=self.tempdir / "outfile.br",
+        )
+
+    def test_decompress_file_brotli(self) -> None:
+        """Test decompress_file with brotli."""
+        self.PatchObject(
+            compression_lib, "find_compressor", return_value="<brotli comp>"
+        )
+
+        compression_lib.decompress_file(
+            self.tempdir / "infile.br", self.tempdir / "outfile"
+        )
+
+        self.rc.assertCommandCalled(
+            ["<brotli comp>", "-dc", self.tempdir / "infile.br"],
+            stdout=self.tempdir / "outfile",
+        )
+
+
+@pytest.mark.parametrize("compression_level", [None, 0, 9])
+def test_brotli_roundtrip(
+    tmp_path: Path, compression_level: int | None
+) -> None:
+    """Verify compress_file and decompress_file round-trip for .br files."""
+    infile = tmp_path / "input.txt"
+    compressed = tmp_path / "output.txt.br"
+    decompressed = tmp_path / "restored.txt"
+    data = "hello brotli world\n" * 100
+    infile.write_text(data, encoding="utf-8")
+
+    compression_lib.compress_file(
+        infile, compressed, compression_level=compression_level
+    )
+    compression_lib.decompress_file(compressed, decompressed)
+
+    assert decompressed.read_text(encoding="utf-8") == data
