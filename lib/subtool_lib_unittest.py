@@ -753,7 +753,7 @@ def test_ebuild_match_globs_files(template_proto: Wrapper) -> None:
         # Also cover ebuild_filter + strip_prefix + dest.
         [
             path_mapping(
-                "/etc/env.d/*",
+                "/etc/modprobe.d/*",
                 dest="/",
                 strip_regex="^.*/etc/",
                 ebuild_filter="sys-apps/baselayout",
@@ -763,8 +763,9 @@ def test_ebuild_match_globs_files(template_proto: Wrapper) -> None:
     subtool = template_proto.create(writes_files=True)
     assert bundle_result(subtool, has_ebuild_match=True) == [
         "<license>",
-        "env.d",
-        "env.d/00basic",
+        "modprobe.d",
+        "modprobe.d/aliases.conf",
+        "modprobe.d/i386.conf",
     ]
     assert subtool.source_packages[0].startswith("sys-apps/baselayout-")
 
