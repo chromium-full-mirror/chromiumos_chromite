@@ -10,6 +10,6 @@ per-file dev_server* = file:chromiumos/owners:v1:/platform/OWNERS.au
 per-file dlc* = file:chromiumos/owners:v1:/platform/OWNERS.au
 per-file minios* = file:chromiumos/owners:v1:/platform/OWNERS.au
 per-file nebraska* = file:chromiumos/owners:v1:/platform/OWNERS.au
-per-file toolchain_util* = file:chromiumos/third_party/toolchain-utils:/OWNERS.toolchain
+per-file toolchain_util* = file:chromiumos/owners:v1:/toolchain/OWNERS.toolchain
 per-file verity* = file:chromiumos/owners:v1:/platform/OWNERS.au
 per-file vm*=file:/OWNERS.chrome
