@@ -11,9 +11,11 @@ from google.protobuf.internal import builder as _builder
 _sym_db = _symbol_database.Default()
 
 
+from google.protobuf import duration_pb2 as google_dot_protobuf_dot_duration__pb2
+from google.protobuf import timestamp_pb2 as google_dot_protobuf_dot_timestamp__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n5chromiumos/test/lab/api/passport/camera_service.proto\x12 chromiumos.test.lab.api.passport\"\x13\n\x11GetCamerasRequest\"\"\n\x06\x43\x61mera\x12\n\n\x02id\x18\x01 \x01(\t\x12\x0c\n\x04name\x18\x02 \x01(\t\"O\n\x12GetCamerasResponse\x12\x39\n\x07\x63\x61meras\x18\x01 \x03(\x0b\x32(.chromiumos.test.lab.api.passport.Camera\"\x8c\x01\n\x16GetAveragePixelRequest\x12\x11\n\tdevice_id\x18\x01 \x01(\t\x12\x1d\n\x15\x65xposure_microseconds\x18\x02 \x01(\x05\x12\r\n\x05width\x18\x03 \x01(\x05\x12\x0e\n\x06height\x18\x04 \x01(\x05\x12!\n\x19white_balance_temperature\x18\x05 \x01(\x05\"3\n\x05Pixel\x12\t\n\x01r\x18\x01 \x01(\x05\x12\t\n\x01g\x18\x02 \x01(\x05\x12\t\n\x01\x62\x18\x03 \x01(\x05\x12\t\n\x01\x61\x18\x04 \x01(\x05\"`\n\x17GetAveragePixelResponse\x12\x36\n\x05pixel\x18\x01 \x01(\x0b\x32\'.chromiumos.test.lab.api.passport.Pixel\x12\r\n\x05\x66rame\x18\x02 \x01(\x0c\"5\n\x03HSV\x12\x0b\n\x03hue\x18\x01 \x01(\x02\x12\x12\n\nsaturation\x18\x02 \x01(\x02\x12\r\n\x05value\x18\x03 \x01(\x02\"q\n\x07HSVMask\x12\x32\n\x03min\x18\x01 \x01(\x0b\x32%.chromiumos.test.lab.api.passport.HSV\x12\x32\n\x03max\x18\x02 \x01(\x0b\x32%.chromiumos.test.lab.api.passport.HSV\"\xaf\x02\n\x11\x41nalyzeHSVRequest\x12\x11\n\tdevice_id\x18\x01 \x01(\t\x12M\n\x05masks\x18\x02 \x03(\x0b\x32>.chromiumos.test.lab.api.passport.AnalyzeHSVRequest.MasksEntry\x12\x1d\n\x15\x65xposure_microseconds\x18\x03 \x01(\x05\x12\r\n\x05width\x18\x04 \x01(\x05\x12\x0e\n\x06height\x18\x05 \x01(\x05\x12!\n\x19white_balance_temperature\x18\x06 \x01(\x05\x1aW\n\nMasksEntry\x12\x0b\n\x03key\x18\x01 \x01(\t\x12\x38\n\x05value\x18\x02 \x01(\x0b\x32).chromiumos.test.lab.api.passport.HSVMask:\x02\x38\x01\"\xc6\x01\n\x12\x41nalyzeHSVResponse\x12g\n\x12percentage_matched\x18\x01 \x03(\x0b\x32K.chromiumos.test.lab.api.passport.AnalyzeHSVResponse.PercentageMatchedEntry\x12\r\n\x05\x66rame\x18\x02 \x01(\x0c\x1a\x38\n\x16PercentageMatchedEntry\x12\x0b\n\x03key\x18\x01 \x01(\t\x12\r\n\x05value\x18\x02 \x01(\x02:\x02\x38\x01\"\xa4\x01\n\x13\x43\x61ptureVideoRequest\x12\x12\n\ndevice_ids\x18\x01 \x03(\t\x12\x18\n\x10\x64uration_seconds\x18\x02 \x01(\x05\x12\x1d\n\x15\x65xposure_microseconds\x18\x03 \x01(\x05\x12\r\n\x05width\x18\x04 \x01(\x05\x12\x0e\n\x06height\x18\x05 \x01(\x05\x12!\n\x19white_balance_temperature\x18\x06 \x01(\x05\"=\n\x14\x43\x61ptureVideoResponse\x12\r\n\x05video\x18\x01 \x01(\x0c\x12\x16\n\x0e\x66ile_extension\x18\x02 \x01(\t2\x99\x04\n\rCameraService\x12y\n\nGetCameras\x12\x33.chromiumos.test.lab.api.passport.GetCamerasRequest\x1a\x34.chromiumos.test.lab.api.passport.GetCamerasResponse\"\x00\x12\x88\x01\n\x0fGetAveragePixel\x12\x38.chromiumos.test.lab.api.passport.GetAveragePixelRequest\x1a\x39.chromiumos.test.lab.api.passport.GetAveragePixelResponse\"\x00\x12~\n\x0f\x41nalyzeImageHSV\x12\x33.chromiumos.test.lab.api.passport.AnalyzeHSVRequest\x1a\x34.chromiumos.test.lab.api.passport.AnalyzeHSVResponse\"\x00\x12\x81\x01\n\x0c\x43\x61ptureVideo\x12\x35.chromiumos.test.lab.api.passport.CaptureVideoRequest\x1a\x36.chromiumos.test.lab.api.passport.CaptureVideoResponse\"\x00\x30\x01\x42<Z:go.chromium.org/chromiumos/config/go/test/lab/api/passportb\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n5chromiumos/test/lab/api/passport/camera_service.proto\x12 chromiumos.test.lab.api.passport\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\x13\n\x11GetCamerasRequest\"\"\n\x06\x43\x61mera\x12\n\n\x02id\x18\x01 \x01(\t\x12\x0c\n\x04name\x18\x02 \x01(\t\"O\n\x12GetCamerasResponse\x12\x39\n\x07\x63\x61meras\x18\x01 \x03(\x0b\x32(.chromiumos.test.lab.api.passport.Camera\"\x8c\x01\n\x16GetAveragePixelRequest\x12\x11\n\tdevice_id\x18\x01 \x01(\t\x12\x1d\n\x15\x65xposure_microseconds\x18\x02 \x01(\x05\x12\r\n\x05width\x18\x03 \x01(\x05\x12\x0e\n\x06height\x18\x04 \x01(\x05\x12!\n\x19white_balance_temperature\x18\x05 \x01(\x05\"3\n\x05Pixel\x12\t\n\x01r\x18\x01 \x01(\x05\x12\t\n\x01g\x18\x02 \x01(\x05\x12\t\n\x01\x62\x18\x03 \x01(\x05\x12\t\n\x01\x61\x18\x04 \x01(\x05\"`\n\x17GetAveragePixelResponse\x12\x36\n\x05pixel\x18\x01 \x01(\x0b\x32\'.chromiumos.test.lab.api.passport.Pixel\x12\r\n\x05\x66rame\x18\x02 \x01(\x0c\"5\n\x03HSV\x12\x0b\n\x03hue\x18\x01 \x01(\x02\x12\x12\n\nsaturation\x18\x02 \x01(\x02\x12\r\n\x05value\x18\x03 \x01(\x02\"q\n\x07HSVMask\x12\x32\n\x03min\x18\x01 \x01(\x0b\x32%.chromiumos.test.lab.api.passport.HSV\x12\x32\n\x03max\x18\x02 \x01(\x0b\x32%.chromiumos.test.lab.api.passport.HSV\"\xaf\x02\n\x11\x41nalyzeHSVRequest\x12\x11\n\tdevice_id\x18\x01 \x01(\t\x12M\n\x05masks\x18\x02 \x03(\x0b\x32>.chromiumos.test.lab.api.passport.AnalyzeHSVRequest.MasksEntry\x12\x1d\n\x15\x65xposure_microseconds\x18\x03 \x01(\x05\x12\r\n\x05width\x18\x04 \x01(\x05\x12\x0e\n\x06height\x18\x05 \x01(\x05\x12!\n\x19white_balance_temperature\x18\x06 \x01(\x05\x1aW\n\nMasksEntry\x12\x0b\n\x03key\x18\x01 \x01(\t\x12\x38\n\x05value\x18\x02 \x01(\x0b\x32).chromiumos.test.lab.api.passport.HSVMask:\x02\x38\x01\"\xc6\x01\n\x12\x41nalyzeHSVResponse\x12g\n\x12percentage_matched\x18\x01 \x03(\x0b\x32K.chromiumos.test.lab.api.passport.AnalyzeHSVResponse.PercentageMatchedEntry\x12\r\n\x05\x66rame\x18\x02 \x01(\x0c\x1a\x38\n\x16PercentageMatchedEntry\x12\x0b\n\x03key\x18\x01 \x01(\t\x12\r\n\x05value\x18\x02 \x01(\x02:\x02\x38\x01\"\xa4\x01\n\x13\x43\x61ptureVideoRequest\x12\x12\n\ndevice_ids\x18\x01 \x03(\t\x12\x18\n\x10\x64uration_seconds\x18\x02 \x01(\x05\x12\x1d\n\x15\x65xposure_microseconds\x18\x03 \x01(\x05\x12\r\n\x05width\x18\x04 \x01(\x05\x12\x0e\n\x06height\x18\x05 \x01(\x05\x12!\n\x19white_balance_temperature\x18\x06 \x01(\x05\"=\n\x14\x43\x61ptureVideoResponse\x12\r\n\x05video\x18\x01 \x01(\x0c\x12\x16\n\x0e\x66ile_extension\x18\x02 \x01(\t\"\xb9\x01\n\x12StreamVideoRequest\x12\x11\n\tdevice_id\x18\x01 \x01(\t\x12/\n\x0cmax_duration\x18\x02 \x01(\x0b\x32\x19.google.protobuf.Duration\x12\x1d\n\x15\x65xposure_microseconds\x18\x03 \x01(\x05\x12\r\n\x05width\x18\x04 \x01(\x05\x12\x0e\n\x06height\x18\x05 \x01(\x05\x12!\n\x19white_balance_temperature\x18\x06 \x01(\x05\"V\n\x13StreamVideoResponse\x12\r\n\x05\x66rame\x18\x01 \x01(\x0c\x12\x30\n\x0c\x63\x61pture_time\x18\x02 \x01(\x0b\x32\x1a.google.protobuf.Timestamp2\x99\x05\n\rCameraService\x12y\n\nGetCameras\x12\x33.chromiumos.test.lab.api.passport.GetCamerasRequest\x1a\x34.chromiumos.test.lab.api.passport.GetCamerasResponse\"\x00\x12\x88\x01\n\x0fGetAveragePixel\x12\x38.chromiumos.test.lab.api.passport.GetAveragePixelRequest\x1a\x39.chromiumos.test.lab.api.passport.GetAveragePixelResponse\"\x00\x12~\n\x0f\x41nalyzeImageHSV\x12\x33.chromiumos.test.lab.api.passport.AnalyzeHSVRequest\x1a\x34.chromiumos.test.lab.api.passport.AnalyzeHSVResponse\"\x00\x12\x81\x01\n\x0c\x43\x61ptureVideo\x12\x35.chromiumos.test.lab.api.passport.CaptureVideoRequest\x1a\x36.chromiumos.test.lab.api.passport.CaptureVideoResponse\"\x00\x30\x01\x12~\n\x0bStreamVideo\x12\x34.chromiumos.test.lab.api.passport.StreamVideoRequest\x1a\x35.chromiumos.test.lab.api.passport.StreamVideoResponse\"\x00\x30\x01\x42<Z:go.chromium.org/chromiumos/config/go/test/lab/api/passportb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -26,34 +28,38 @@ if _descriptor._USE_C_DESCRIPTORS == False:
   _ANALYZEHSVREQUEST_MASKSENTRY._serialized_options = b'8\001'
   _ANALYZEHSVRESPONSE_PERCENTAGEMATCHEDENTRY._options = None
   _ANALYZEHSVRESPONSE_PERCENTAGEMATCHEDENTRY._serialized_options = b'8\001'
-  _globals['_GETCAMERASREQUEST']._serialized_start=91
-  _globals['_GETCAMERASREQUEST']._serialized_end=110
-  _globals['_CAMERA']._serialized_start=112
-  _globals['_CAMERA']._serialized_end=146
-  _globals['_GETCAMERASRESPONSE']._serialized_start=148
-  _globals['_GETCAMERASRESPONSE']._serialized_end=227
-  _globals['_GETAVERAGEPIXELREQUEST']._serialized_start=230
-  _globals['_GETAVERAGEPIXELREQUEST']._serialized_end=370
-  _globals['_PIXEL']._serialized_start=372
-  _globals['_PIXEL']._serialized_end=423
-  _globals['_GETAVERAGEPIXELRESPONSE']._serialized_start=425
-  _globals['_GETAVERAGEPIXELRESPONSE']._serialized_end=521
-  _globals['_HSV']._serialized_start=523
-  _globals['_HSV']._serialized_end=576
-  _globals['_HSVMASK']._serialized_start=578
-  _globals['_HSVMASK']._serialized_end=691
-  _globals['_ANALYZEHSVREQUEST']._serialized_start=694
-  _globals['_ANALYZEHSVREQUEST']._serialized_end=997
-  _globals['_ANALYZEHSVREQUEST_MASKSENTRY']._serialized_start=910
-  _globals['_ANALYZEHSVREQUEST_MASKSENTRY']._serialized_end=997
-  _globals['_ANALYZEHSVRESPONSE']._serialized_start=1000
-  _globals['_ANALYZEHSVRESPONSE']._serialized_end=1198
-  _globals['_ANALYZEHSVRESPONSE_PERCENTAGEMATCHEDENTRY']._serialized_start=1142
-  _globals['_ANALYZEHSVRESPONSE_PERCENTAGEMATCHEDENTRY']._serialized_end=1198
-  _globals['_CAPTUREVIDEOREQUEST']._serialized_start=1201
-  _globals['_CAPTUREVIDEOREQUEST']._serialized_end=1365
-  _globals['_CAPTUREVIDEORESPONSE']._serialized_start=1367
-  _globals['_CAPTUREVIDEORESPONSE']._serialized_end=1428
-  _globals['_CAMERASERVICE']._serialized_start=1431
-  _globals['_CAMERASERVICE']._serialized_end=1968
+  _globals['_GETCAMERASREQUEST']._serialized_start=156
+  _globals['_GETCAMERASREQUEST']._serialized_end=175
+  _globals['_CAMERA']._serialized_start=177
+  _globals['_CAMERA']._serialized_end=211
+  _globals['_GETCAMERASRESPONSE']._serialized_start=213
+  _globals['_GETCAMERASRESPONSE']._serialized_end=292
+  _globals['_GETAVERAGEPIXELREQUEST']._serialized_start=295
+  _globals['_GETAVERAGEPIXELREQUEST']._serialized_end=435
+  _globals['_PIXEL']._serialized_start=437
+  _globals['_PIXEL']._serialized_end=488
+  _globals['_GETAVERAGEPIXELRESPONSE']._serialized_start=490
+  _globals['_GETAVERAGEPIXELRESPONSE']._serialized_end=586
+  _globals['_HSV']._serialized_start=588
+  _globals['_HSV']._serialized_end=641
+  _globals['_HSVMASK']._serialized_start=643
+  _globals['_HSVMASK']._serialized_end=756
+  _globals['_ANALYZEHSVREQUEST']._serialized_start=759
+  _globals['_ANALYZEHSVREQUEST']._serialized_end=1062
+  _globals['_ANALYZEHSVREQUEST_MASKSENTRY']._serialized_start=975
+  _globals['_ANALYZEHSVREQUEST_MASKSENTRY']._serialized_end=1062
+  _globals['_ANALYZEHSVRESPONSE']._serialized_start=1065
+  _globals['_ANALYZEHSVRESPONSE']._serialized_end=1263
+  _globals['_ANALYZEHSVRESPONSE_PERCENTAGEMATCHEDENTRY']._serialized_start=1207
+  _globals['_ANALYZEHSVRESPONSE_PERCENTAGEMATCHEDENTRY']._serialized_end=1263
+  _globals['_CAPTUREVIDEOREQUEST']._serialized_start=1266
+  _globals['_CAPTUREVIDEOREQUEST']._serialized_end=1430
+  _globals['_CAPTUREVIDEORESPONSE']._serialized_start=1432
+  _globals['_CAPTUREVIDEORESPONSE']._serialized_end=1493
+  _globals['_STREAMVIDEOREQUEST']._serialized_start=1496
+  _globals['_STREAMVIDEOREQUEST']._serialized_end=1681
+  _globals['_STREAMVIDEORESPONSE']._serialized_start=1683
+  _globals['_STREAMVIDEORESPONSE']._serialized_end=1769
+  _globals['_CAMERASERVICE']._serialized_start=1772
+  _globals['_CAMERASERVICE']._serialized_end=2437
 # @@protoc_insertion_point(module_scope)
