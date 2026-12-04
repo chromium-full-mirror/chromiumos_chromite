@@ -175,6 +175,7 @@ def SignViaOnlineHsm(request, _response, _config) -> None:
 @validate.require("docker_image")
 @validate.require("keyset_name")
 @validate.require("work_dir")
+@validate.require_any("project", "dry_run")
 @validate.exists("release_keys_checkout")
 @validate.exists("work_dir")
 @validate.validation_complete
@@ -202,6 +203,8 @@ def CreateKeysHsm(request, response, _config) -> None:
         entrypoint_args.append("--exporter-dry-run")
 
     entrypoint_args.extend(["--work-dir", "/work"])
+    if request.project:
+        entrypoint_args.extend(["--project", request.project])
 
     docker_args = [
         # Mount the keyset checkout as a volume.
@@ -233,6 +236,7 @@ def CreateKeysHsm(request, response, _config) -> None:
 @validate.require("docker_image")
 @validate.require("keyset_name")
 @validate.require("work_dir")
+@validate.require_any("project", "dry_run")
 @validate.exists("release_keys_checkout")
 @validate.exists("work_dir")
 @validate.validation_complete
@@ -252,6 +256,8 @@ def FinalizeKeysHsm(request, response, _config) -> None:
     ]
     if request.dry_run:
         entrypoint_args.append("--mocks")
+    if request.project:
+        entrypoint_args.extend(["--project", request.project])
 
     docker_args = [
         # Mount the keyset checkout as a volume.

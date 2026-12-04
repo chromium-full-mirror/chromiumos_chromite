@@ -689,16 +689,20 @@ class CreateKeysHsmTest(
         dry_run: bool = False,
         exporter_dry_run: Optional[bool] = None,
         work_dir: Optional[str] = None,
+        project: Optional[str] = None,
     ):
         """Helper to build a request instance."""
         if work_dir is None:
             work_dir = str(self.tempdir)
+        if project is None:
+            project = "" if dry_run else "test-project"
         req = signing_pb2.CreateKeysHsmRequest(
             docker_image="signing:latest",
             keyset_name=keyset_name,
             dry_run=dry_run,
             release_keys_checkout=str(self.tempdir),
             work_dir=work_dir,
+            project=project,
         )
 
         if exporter_dry_run is not None:
@@ -764,6 +768,8 @@ class CreateKeysHsmTest(
                 "out_proto.bin",
                 "--work-dir",
                 "/work",
+                "--project",
+                "test-project",
             ]
         )
         self.assertEqual(self.response, expected_response)
@@ -835,6 +841,7 @@ class CreateKeysHsmTest(
                 "/work",
             ]
         )
+        rc.assertCommandContains(["--project"], expected=False)
         self.assertEqual(self.response, expected_response)
         self.assertIsNone(res)
 
@@ -901,6 +908,8 @@ class CreateKeysHsmTest(
                 "--exporter-dry-run",
                 "--work-dir",
                 "/work",
+                "--project",
+                "test-project",
             ]
         )
         self.assertEqual(self.response, expected_response)
@@ -968,6 +977,8 @@ class CreateKeysHsmTest(
                 "out_proto.bin",
                 "--work-dir",
                 "/work",
+                "--project",
+                "test-project",
             ]
         )
         self.assertEqual(self.response, expected_response)
@@ -1039,6 +1050,7 @@ class CreateKeysHsmTest(
                 "/work",
             ]
         )
+        rc.assertCommandContains(["--project"], expected=False)
         self.assertEqual(self.response, expected_response)
         self.assertIsNone(res)
 
@@ -1086,6 +1098,16 @@ class CreateKeysHsmTest(
                 request, self.response, self.api_config
             )
 
+    def testValidationMissingProject(self) -> None:
+        """Verify CreateKeysHsm fails when project and dry_run are unset."""
+        request = self._GetRequest(
+            keyset_name="setkey", dry_run=False, project=""
+        )
+        with self.assertRaises(cros_build_lib.DieSystemExit):
+            signing_controller.CreateKeysHsm(
+                request, self.response, self.api_config
+            )
+
 
 class FinalizeKeysHsmTest(
     cros_test_lib.MockTempDirTestCase, api_config.ApiConfigMixin
@@ -1108,16 +1130,20 @@ class FinalizeKeysHsmTest(
         keyset_name: str = "foo",
         dry_run: bool = False,
         work_dir: Optional[str] = None,
+        project: Optional[str] = None,
     ):
         """Helper to build a request instance."""
         if work_dir is None:
             work_dir = str(self.tempdir)
+        if project is None:
+            project = "" if dry_run else "test-project"
         return signing_pb2.FinalizeKeysHsmRequest(
             docker_image="signing:latest",
             keyset_name=keyset_name,
             dry_run=dry_run,
             release_keys_checkout=str(self.tempdir),
             work_dir=work_dir,
+            project=project,
         )
 
     def testSuccess(self) -> None:
@@ -1179,6 +1205,8 @@ class FinalizeKeysHsmTest(
                 "out_proto.bin",
                 "--work-dir",
                 "/work",
+                "--project",
+                "test-project",
             ]
         )
         self.assertEqual(self.response, expected_response)
@@ -1249,6 +1277,7 @@ class FinalizeKeysHsmTest(
                 "--mocks",
             ]
         )
+        rc.assertCommandContains(["--project"], expected=False)
         self.assertEqual(self.response, expected_response)
         self.assertIsNone(res)
 
@@ -1290,6 +1319,16 @@ class FinalizeKeysHsmTest(
         """Verify FinalizeKeysHsm fails when work_dir does not exist."""
         request = self._GetRequest(
             keyset_name="setkey", work_dir="/nonexistent/work/dir"
+        )
+        with self.assertRaises(cros_build_lib.DieSystemExit):
+            signing_controller.FinalizeKeysHsm(
+                request, self.response, self.api_config
+            )
+
+    def testValidationMissingProject(self) -> None:
+        """Verify FinalizeKeysHsm fails when project and dry_run are unset."""
+        request = self._GetRequest(
+            keyset_name="setkey", dry_run=False, project=""
         )
         with self.assertRaises(cros_build_lib.DieSystemExit):
             signing_controller.FinalizeKeysHsm(
