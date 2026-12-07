@@ -1512,3 +1512,30 @@ class ExtractSysrootTest(cros_test_lib.TempDirTestCase):
         cros_test_lib.VerifyOnDiskHierarchy(
             self.sysroot_path, self.expected_dir_structure
         )
+
+
+class PrintProcessTreeTest(cros_test_lib.RunCommandTestCase):
+    """Tests for _PrintProcessTree timeout diagnostics."""
+
+    def testRunsPstreeAndSudoPs(self) -> None:
+        """Runs pstree and sudo ps with check=False."""
+        self.PatchObject(
+            cros_build_lib.os_util, "is_root_user", return_value=False
+        )
+        self.PatchObject(cros_build_lib, "STRICT_SUDO", False)
+
+        # pylint: disable=protected-access
+        sysroot._PrintProcessTree()
+        # pylint: enable=protected-access
+
+        self.assertCommandContains(["pstree", "-Apal"], check=False)
+        self.assertCommandContains(
+            [
+                "sudo",
+                "--",
+                "ps",
+                "-eLo",
+                "pid,ppid,tid,user:12,stat,wchan:32,comm",
+            ],
+            check=False,
+        )

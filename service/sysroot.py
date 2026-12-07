@@ -1376,7 +1376,13 @@ def _PrintProcessTree() -> None:
         "The build process is about to be aborted because of a timeout. "
         "Printing the process tree."
     )
-    cros_build_lib.run(["pstree", "-Apal"])
+    cros_build_lib.run(["pstree", "-Apal"], check=False)
+    # Reading /proc/<pid>/wchan for other UIDs (e.g. root emerge and portage
+    # userpriv ebuilds) requires root under ptrace_may_access.
+    cros_build_lib.sudo_run(
+        ["ps", "-eLo", "pid,ppid,tid,user:12,stat,wchan:32,comm"],
+        check=False,
+    )
 
 
 def _BazelBuild(
