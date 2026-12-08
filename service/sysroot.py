@@ -1124,7 +1124,7 @@ def BuildPackages(
                         emerge_cmd + emerge_flags + packages,
                         preserve_env=True,
                         extra_env=extra_env,
-                        cmd_timeout=timeout,
+                        timeout=timeout,
                         pre_timeout_hook=_PrintProcessTree,
                     )
             logging.info("Builds complete.")
@@ -1522,7 +1522,7 @@ in
         cros_build_lib.run(
             cmd,
             extra_env=extra_env,
-            cmd_timeout=timeout,
+            timeout=timeout,
             pre_timeout_hook=pre_timeout_hook,
         )
         build_success = True

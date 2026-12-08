@@ -254,12 +254,12 @@ class TestRunCommandNoMock(cros_test_lib.TestCase):
         self.assertEqual(result.stdout, "-asdf")
 
     def testCmdTimeout(self) -> None:
-        """Verify cmd_timeout arg is handled correctly."""
+        """Verify timeout arg is handled correctly."""
         m = mock.Mock()
 
         # The command successfully runs without hitting the timeout.
         result = cros_build_lib.run(
-            ["sleep", "0"], cmd_timeout=1, pre_timeout_hook=m.pre_timeout_hook
+            ["sleep", "0"], timeout=1, pre_timeout_hook=m.pre_timeout_hook
         )
         self.assertEqual(0, result.returncode)
         m.pre_timeout_hook.assert_not_called()
@@ -269,7 +269,7 @@ class TestRunCommandNoMock(cros_test_lib.TestCase):
             cros_build_lib.RunCommandError,
             cros_build_lib.run,
             ["sleep", "1"],
-            cmd_timeout=0,
+            timeout=0,
             pre_timeout_hook=m.pre_timeout_hook,
         )
         m.pre_timeout_hook.assert_called_once()
