@@ -1,0 +1,9 @@
+#!/bin/bash
+# Copyright 2026 The ChromiumOS Authors
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+# b/594753762 Force libxml2 to update in the SDK.  The llvm version links
+# against libxml2 so we can't normally update it when the subslot changes
+# without forcing llvm to rebuild, which the SDK tooling typically forces.
+sudo emerge -gu dev-libs/libxml2
