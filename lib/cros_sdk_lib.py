@@ -1511,6 +1511,7 @@ class ChrootCreator:
         )
         env_d_contents = f"""\
 PATH="{constants.CHROOT_SOURCE_ROOT}/chromite/sdk/bin:{chroot_chromite_bin}"
+ROOTPATH="{constants.CHROOT_SOURCE_ROOT}/chromite/sdk/bin:{chroot_chromite_bin}"
 CROS_WORKON_SRCROOT="{constants.CHROOT_SOURCE_ROOT}"
 PORTAGE_USERNAME="{user}"
 """
