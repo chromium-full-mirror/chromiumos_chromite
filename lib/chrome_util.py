@@ -417,12 +417,6 @@ _COPY_PATHS_CHROME_WITHOUT_EXE = (
         optional=True,
     ),
     Path(
-        "libLiteRtWebGpuAccelerator.so",
-        exe=True,
-        cond=C.GnSetTo(_IS_CHROME_BRANDED, True),
-        optional=True,
-    ),
-    Path(
         "liboptimization_guide_internal.so",
         exe=True,
         cond=C.GnSetTo(_IS_CHROME_BRANDED, True),
