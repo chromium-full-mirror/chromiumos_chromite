@@ -22,6 +22,7 @@ from chromite.lib import cros_build_lib
 from chromite.lib import cros_sdk_lib
 from chromite.lib import cros_test_lib
 from chromite.lib import git
+from chromite.lib import locking
 from chromite.lib import osutils
 from chromite.lib import partial_mock
 from chromite.lib import path_util
@@ -323,6 +324,49 @@ class TestMountChrootPaths(cros_test_lib.MockTempDirTestCase):
                 ),
             ],
             any_order=True,
+        )
+
+    def testPasswdInitRaceStillMountsAll(self) -> None:
+        """Verify losing the passwd copy lock race still mounts all files."""
+        passwd_copy = self.chroot.out_path / "sdk" / "passwd"
+        orig_write_lock = locking.FileLock.write_lock
+
+        def populate_on_lock(lock: locking.FileLock):
+            if not passwd_copy.exists():
+                osutils.WriteFile(passwd_copy, "winner passwd", makedirs=True)
+            return orig_write_lock(lock)
+
+        self.PatchObject(
+            locking.FileLock,
+            "write_lock",
+            autospec=True,
+            side_effect=populate_on_lock,
+        )
+
+        cros_sdk_lib.MountChrootPaths(self.chroot)
+
+        self.assertEqual("winner passwd", osutils.ReadFile(passwd_copy))
+        self.mount_mock.assert_has_calls(
+            [
+                mock.call(
+                    self.chroot.out_path / "sdk" / "passwd",
+                    Path(self.chroot.path) / "etc" / "passwd",
+                    None,
+                    osutils.MS_BIND,
+                ),
+                mock.call(
+                    self.chroot.out_path / "sdk" / "group",
+                    Path(self.chroot.path) / "etc" / "group",
+                    None,
+                    osutils.MS_BIND,
+                ),
+                mock.call(
+                    self.chroot.out_path / "sdk" / "shadow",
+                    Path(self.chroot.path) / "etc" / "shadow",
+                    None,
+                    osutils.MS_BIND,
+                ),
+            ]
         )
 
     def testTmpPermissions(self) -> None:

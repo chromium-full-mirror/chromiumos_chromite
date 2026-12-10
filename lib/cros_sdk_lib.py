@@ -855,10 +855,9 @@ def MountChrootPaths(
                 lock.write_lock()
                 # Check again now that we have the lock. If it exists now, we
                 # lost the race, but that's OK.
-                if (out_dir / src).exists():
-                    break
-                osutils.SafeMakedirsNonRoot((out_dir / src).parent)
-                shutil.copy2(path / dst, out_dir / src)
+                if not (out_dir / src).exists():
+                    osutils.SafeMakedirsNonRoot((out_dir / src).parent)
+                    shutil.copy2(path / dst, out_dir / src)
         osutils.Mount(out_dir / src, path / dst, None, osutils.MS_BIND)
 
     # Bind mount some read-only paths.
