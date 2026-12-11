@@ -4,6 +4,7 @@
 
 """Unit tests for build_sdk_subtools."""
 
+import contextlib
 import os
 from pathlib import Path
 from unittest import mock
@@ -12,6 +13,7 @@ import pytest
 
 from chromite.lib import commandline
 from chromite.lib import cros_build_lib
+from chromite.lib import cros_sdk_lib
 from chromite.scripts import build_sdk_subtools
 from chromite.service import sdk_subtools
 
@@ -32,11 +34,18 @@ def outside_chroot_fixture():
 @pytest.fixture(name="mock_emerge")
 def mock_emerge_fixture():
     """Stubs the build_sdk_subtools emerge helper and sets it up to run."""
-    with mock.patch.multiple(
-        "chromite.service.sdk_subtools",
-        _run_system_emerge=mock.DEFAULT,
-        is_inside_subtools_chroot=mock.DEFAULT,
-    ) as mocks:
+    with (
+        mock.patch.multiple(
+            "chromite.service.sdk_subtools",
+            _run_system_emerge=mock.DEFAULT,
+            is_inside_subtools_chroot=mock.DEFAULT,
+        ) as mocks,
+        mock.patch.object(
+            cros_sdk_lib,
+            "ChrootReadWrite",
+            return_value=contextlib.nullcontext(),
+        ),
+    ):
         mocks["is_inside_subtools_chroot"].return_value = True
         yield mocks["_run_system_emerge"]
 
