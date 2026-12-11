@@ -773,7 +773,15 @@ def test_ebuild_match_globs_files(template_proto: Wrapper) -> None:
 @pytest.mark.parametrize(
     ("glob", "expected_files"),
     (
-        ("**/*.conf", ["<license>", "aliases.conf", "i386.conf"]),
+        (
+            "**/*.conf",
+            [
+                "00protected-links.conf",
+                "<license>",
+                "aliases.conf",
+                "i386.conf",
+            ],
+        ),
         (
             "/usr/**",
             ["<license>", "fstab", "group", "issue.devfix", "passwd", "shadow"],
