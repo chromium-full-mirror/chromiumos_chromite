@@ -88,6 +88,13 @@ def main(argv) -> None:
         jobs = 0
         pytest_args += ["--pdb"]
 
+    match opts.log_level:
+        case "info":
+            pytest_args += ["-v"]
+        case "debug":
+            # NB: pytest says -vv gets full diffs, but it's really -vvv.
+            pytest_args += ["-vvv"]
+
     if jobs is None:
         # Default to running in a single process under --quickstart or
         # --wait-for-debugger. User args can still override this. Cap it at 64
