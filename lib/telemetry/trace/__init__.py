@@ -20,6 +20,10 @@ if TYPE_CHECKING:
 
 _TRACING_INITIALIZED = False
 TRACEPARENT_ENVVAR = "traceparent"
+# OpenTelemetry's default 5s timeout in get_aggregated_resources is too short
+# for SDKSourceDetector (which runs git on .repo/manifests) under high CPU/I/O
+# contention (b/540203000).
+RESOURCE_DETECTION_TIMEOUT = 30
 
 
 @functools.lru_cache
@@ -130,7 +134,8 @@ def initialize(
             detector.SystemDetector(raise_on_error=True),  # type: ignore[no-untyped-call]
             cros_detector.DevelopmentDetector(force_dev=development_mode),
             cros_detector.UserDetector(user_uuid=user_uuid),
-        ]
+        ],
+        timeout=RESOURCE_DETECTION_TIMEOUT,
     )
 
     resource = detected_resource.merge(default_resource)

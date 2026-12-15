@@ -103,6 +103,11 @@ def initialize(publish: bool = True) -> None:
             development_mode=cfg.trace_config.dev_flag,
             user_uuid=cfg.trace_config.user_uuid(),
         )
+    except TimeoutError:
+        logging.warning(
+            "Timed out while initializing telemetry. Telemetry will be "
+            "disabled for this run."
+        )
     except Exception:  # pylint:disable=broad-except
         # Telemetry failures shouldn't cause anything else to fail, so log the
         # error info, beg for a bug, and move on.

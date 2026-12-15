@@ -4,9 +4,11 @@
 
 """Test the telemetry module."""
 
+import logging
 import os
 
 from chromite.third_party.opentelemetry import trace as trace_api
+from chromite.third_party.opentelemetry.sdk import resources as otel_resources
 from chromite.third_party.opentelemetry.sdk import trace as trace_sdk
 import pytest
 
@@ -205,3 +207,55 @@ def test_skip_initialization_when_user_disabled(
     cfg = config.Config(telemetry_config)
     assert not capsys.readouterr().out.startswith(telemetry.NOTICE)
     assert cfg.root_config.notice_countdown == 10
+
+
+def test_initialize_handles_timeout_error_gracefully(
+    caplog, monkeypatch, telemetry_config
+) -> None:
+    """Test telemetry.initialize handles TimeoutError without bug-filing log."""
+    monkeypatch.setattr(telemetry, "_INITIALIZED", False)
+    monkeypatch.setattr(hostname_util, "is_google_host", lambda: True)
+    monkeypatch.setattr(chromite_config, "initialize", lambda: True)
+    monkeypatch.delenv(constants.TELEMETRY_DISABLED_ENVVAR, raising=False)
+
+    def _raise_timeout(*_, **__):
+        raise TimeoutError()
+
+    monkeypatch.setattr(trace, "initialize", _raise_timeout)
+
+    cfg = config.Config(telemetry_config)
+    cfg.trace_config.update(enabled=True, reason="USER")
+    cfg.flush()
+
+    with caplog.at_level(logging.WARNING):
+        telemetry.initialize(publish=False)
+
+    assert "Timed out while initializing telemetry" in caplog.text
+    assert "Unexpectedly unable to initialize telemetry" not in caplog.text
+    assert "go/cros-build-bug" not in caplog.text
+
+
+def test_trace_initialize_passes_resource_detection_timeout(
+    monkeypatch,
+) -> None:
+    """Test trace.initialize passes RESOURCE_DETECTION_TIMEOUT to otel."""
+    monkeypatch.setattr(hostname_util, "is_google_host", lambda: True)
+    monkeypatch.setattr(trace, "_TRACING_INITIALIZED", False)
+
+    captured_kwargs = {}
+
+    def _fake_get_aggregated_resources(_detectors, **kwargs):
+        captured_kwargs.update(kwargs)
+        return otel_resources.Resource.create({})
+
+    monkeypatch.setattr(
+        otel_resources,
+        "get_aggregated_resources",
+        _fake_get_aggregated_resources,
+    )
+    monkeypatch.setattr(trace_api, "set_tracer_provider", lambda _: None)
+
+    trace.initialize(enabled=False)
+
+    assert captured_kwargs["timeout"] == trace.RESOURCE_DETECTION_TIMEOUT
+    assert trace.RESOURCE_DETECTION_TIMEOUT > 5
