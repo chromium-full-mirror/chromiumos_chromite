@@ -1364,9 +1364,10 @@ class GSContextTest(AbstractGSContextTest):
 
     def testTemporaryUrl(self) -> None:
         """Just verify the url helper generates valid URLs."""
+        expected_base = f"gs://{constants.TRASH_BUCKET}"
         with gs.TemporaryURL(self.ctx, "mock") as url:
-            base = url[0 : len(constants.TRASH_BUCKET)]
-            self.assertEqual(base, constants.TRASH_BUCKET)
+            base = url[0 : len(expected_base)]
+            self.assertEqual(base, expected_base)
 
             valid_chars = set(string.ascii_letters + string.digits + "/-")
             used_chars = set(url[len(base) + 1 :])

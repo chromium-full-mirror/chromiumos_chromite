@@ -84,6 +84,22 @@ class TestPrebuilt(cros_test_lib.MockTestCase):
             expected_path,
         )
 
+    def testGsUploadUniformBucketLevelAccessAcl(self) -> None:
+        """Verify ACLs are omitted for uniform bucket-level access."""
+        for remote_file, expected_acl in (
+            ("gs://some-bucket/file", "public-read"),
+            ("gs://chromiumos-sdk/file", None),
+            ("gs://staging-chromiumos-sdk/file", None),
+        ):
+            with self.subTest(remote_file=remote_file):
+                gs_context = mock.MagicMock()
+                prebuilt._GsUpload(
+                    gs_context, "public-read", "/tmp/local", remote_file
+                )
+                gs_context.Copy.assert_called_once_with(
+                    "/tmp/local", remote_file, acl=expected_acl
+                )
+
 
 class TestPkgIndex(cros_test_lib.TestCase):
     """Helper for tests that update the Packages index file."""
@@ -609,6 +625,60 @@ class TestMain(cros_test_lib.MockTestCase):
             options.key, options.git_sync, options.sync_binhost_conf
         )
 
+    def testMainUniformBucketLevelAccessAcl(self) -> None:
+        """Verify main() omits ACL for uniform bucket-level access."""
+        options_spec, _ = prebuilt.ParseOptions(
+            [
+                "--dry-run",
+                "--build-path",
+                "/trunk",
+                "-u",
+                "gs://chromeos-prebuilt",
+            ]
+        )
+        parse_mock = self.PatchObject(prebuilt, "ParseOptions")
+        init_mock = self.PatchObject(
+            prebuilt.PrebuiltUploader, "__init__", return_value=None
+        )
+        for upload_bucket, expected_acl in (
+            ("gs://chromeos-prebuilt", "public-read"),
+            ("gs://chromiumos-sdk", None),
+            ("gs://staging-chromiumos-sdk", None),
+        ):
+            with self.subTest(upload_bucket=upload_bucket):
+                options = mock.MagicMock(spec=options_spec)
+                options.previous_binhost_url = []
+                options.board = None
+                options.profile = None
+                options.build_path = "/trunk"
+                options.chroot = None
+                options.out_dir = None
+                options.dryrun = False
+                options.private = False
+                options.packages = []
+                options.sync_host = False
+                options.git_sync = False
+                options.sync_remote_latest_sdk_file = False
+                options.upload_board_tarball = False
+                options.prepackaged_tarball = None
+                options.toolchains_overlay_tarballs = []
+                options.toolchains_overlay_upload_path = ""
+                options.toolchain_tarballs = []
+                options.toolchain_upload_path = ""
+                options.upload = upload_bucket
+                options.binhost_base_url = upload_bucket
+                options.prepend_version = False
+                options.set_version = "1.0.0"
+                options.skip_upload = False
+                options.binhost_conf_dir = None
+                options.sync_binhost_conf = False
+                options.output = None
+                parse_mock.return_value = (options, None)
+
+                prebuilt.main([])
+
+                self.assertEqual(init_mock.call_args.args[1], expected_acl)
+
 
 class TestSdk(cros_test_lib.MockTestCase):
     """Test logic related to uploading SDK binaries"""
@@ -616,6 +686,7 @@ class TestSdk(cros_test_lib.MockTestCase):
     VERSION_PREFIX = "cros-"
 
     def setUp(self) -> None:
+        self._orig_gs_upload = prebuilt._GsUpload
         self.PatchObject(
             prebuilt,
             "_GsUpload",
@@ -745,6 +816,28 @@ LATEST_SDK=\"{ver}\""""
         self.testSdkUpload(
             tc_tarballs=tc_tarballs, tc_upload_path=tc_upload_path
         )
+
+    def testSdkUploadOmitsAcl(self) -> None:
+        """Verify _UploadSdkTarball omits ACLs when uploading to SDK buckets."""
+        copy_mock = self.PatchObject(gs.GSContext, "Copy")
+        self.PatchObject(
+            prebuilt.PrebuiltUploader,
+            "_Upload",
+            side_effect=lambda local_file, remote_file: self._orig_gs_upload(
+                self.uploader._gs_context,
+                self.uploader._acl,
+                local_file,
+                remote_file,
+            ),
+        )
+
+        self.uploader._UploadSdkTarball(
+            "amd64-host", "", "sdk.tar.zst", (), None, (), None, True
+        )
+
+        self.assertGreaterEqual(copy_mock.call_count, 3)
+        for call in copy_mock.call_args_list:
+            self.assertIsNone(call.kwargs["acl"])
 
 
 class TestSdkBuildToolchain(TestSdk):

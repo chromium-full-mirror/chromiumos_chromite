@@ -1867,7 +1867,7 @@ def TemporaryURL(ctx: GSContext, prefix: str) -> Iterable[str]:
 
     At the end, the URL will be deleted.
     """
-    url = "%s/chromite-temp/%s/%s/%s" % (
+    url = "gs://%s/chromite-temp/%s/%s/%s" % (
         constants.TRASH_BUCKET,
         prefix,
         getpass.getuser(),

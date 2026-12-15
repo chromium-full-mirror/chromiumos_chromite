@@ -160,3 +160,21 @@ def test_extract_gs_bucket(
     else:
         bucket = gs_urls_util.extract_gs_bucket(uri)
         assert bucket == expected_bucket
+
+
+@pytest.mark.parametrize(
+    ["gs_uri", "expected"],
+    [
+        ("gs://chromiumos-sdk", True),
+        ("gs://chromiumos-sdk/cros-sdk-latest.conf", True),
+        ("gs://staging-chromiumos-sdk/cros-sdk-latest.conf", True),
+        ("gs://chromeos-throw-away-bucket/test.tar.zst", True),
+        ("gs://chromiumos-sdk-other/file", False),
+        ("gs://chromeos-prebuilt/file", False),
+        ("https://chromiumos-sdk/file", False),
+        ("/local/path", False),
+    ],
+)
+def test_uses_uniform_bucket_level_access(gs_uri: str, expected: bool) -> None:
+    """Verify uniform bucket-level access bucket matching."""
+    assert gs_urls_util.uses_uniform_bucket_level_access(gs_uri) is expected

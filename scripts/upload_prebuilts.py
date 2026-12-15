@@ -116,7 +116,9 @@ def _GsUpload(gs_context, acl, local_file, remote_file) -> None:
         "bucket-owner-full-control",
         "public-read-write",
     ]
-    if acl in CANNED_ACLS:
+    if gs_urls_util.uses_uniform_bucket_level_access(remote_file):
+        acl = None
+    if acl is None or acl in CANNED_ACLS:
         gs_context.Copy(local_file, remote_file, acl=acl)
     else:
         # For private uploads we assume that the overlay board is set up
@@ -583,8 +585,13 @@ class PrebuiltUploader:
         remote_pointerfile = cros_sdk_lib.get_sdk_latest_conf_file_url(
             for_gsutil=True
         )
+        acl = (
+            None
+            if gs_urls_util.uses_uniform_bucket_level_access(remote_pointerfile)
+            else self._acl
+        )
         existing_keyval = self._gs_context.LoadKeyValueStore(
-            remote_pointerfile, acl=self._acl
+            remote_pointerfile, acl=acl
         )
 
         for required_key in ("LATEST_SDK",):
@@ -1077,7 +1084,11 @@ def main(argv) -> None:
     if options.prepend_version:
         version = "%s-%s" % (options.prepend_version, version)
 
-    acl = "public-read"
+    acl = (
+        None
+        if gs_urls_util.uses_uniform_bucket_level_access(options.upload)
+        else "public-read"
+    )
     binhost_base_url = options.binhost_base_url
 
     if options.private:

@@ -310,7 +310,7 @@ def ImageBinToGceTar(image_bin: str) -> str:
     return "%s_gce.tar.gz" % os.path.splitext(image_bin)[0]
 
 
-TRASH_BUCKET = "gs://chromeos-throw-away-bucket"
+TRASH_BUCKET = "chromeos-throw-away-bucket"
 CHROME_SYSROOT_TAR = "sysroot_%s.tar.xz" % _SlashToUnderscore(CHROME_CP)
 CHROME_ENV_TAR = "environment_%s.tar.xz" % _SlashToUnderscore(CHROME_CP)
 CHROME_ENV_FILE = "environment"

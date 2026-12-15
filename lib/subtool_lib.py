@@ -28,7 +28,6 @@ import chromite
 from chromite.api.gen.chromiumos.build.api import subtools_pb2
 from chromite.lib import cipd
 from chromite.lib import compression_lib
-from chromite.lib import constants
 from chromite.lib import cros_build_lib
 from chromite.lib import gs
 from chromite.lib import osutils
@@ -1038,11 +1037,13 @@ class BundledSubtools:
             suburl="/".join(url_parts),
             for_gsutil=True,
         )
-        acl = "public-read"
-        # Our trash bucket doesn't support public ACLs.  Since we only upload
-        # to it for testing purposes, use the bucket default.
-        if gs_uri.startswith(constants.TRASH_BUCKET):
-            acl = None
+        # Buckets using uniform bucket-level access do not support per-object
+        # ACLs; omit the ACL flag and rely on bucket-level permissions instead.
+        acl = (
+            None
+            if gs_urls_util.uses_uniform_bucket_level_access(gs_uri)
+            else "public-read"
+        )
 
         logger.debug("URI for %s: %s", gcs_metadata.package_name, gs_uri)
 

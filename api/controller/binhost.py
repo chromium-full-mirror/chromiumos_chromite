@@ -41,7 +41,7 @@ def _GetBinhostsResponse(_request, response, _config) -> None:
     """Add fake binhosts to a successful response."""
     new_binhost = response.binhosts.add()
     new_binhost.uri = (
-        f"{constants.TRASH_BUCKET}/board/amd64-generic/"
+        f"gs://{constants.TRASH_BUCKET}/board/amd64-generic/"
         "paladin-R66-17.0.0-rc2/packages/"
     )
     new_binhost.package_index = "Packages"

@@ -7,6 +7,8 @@
 from typing import TYPE_CHECKING, Union
 import urllib.parse
 
+from chromite.lib import constants
+
 
 if TYPE_CHECKING:
     import os
@@ -133,3 +135,34 @@ def extract_gs_bucket(uri: str) -> str:
     if not parsed_uri.scheme:
         return uri.split("/")[0]
     raise ValueError(f"Unexpected scheme {parsed_uri.scheme} in URI {uri}.")
+
+
+# Buckets that use uniform bucket-level access (or otherwise reject per-object
+# access control lists), so uploads must not pass per-object ACL flags.
+_UNIFORM_BUCKET_LEVEL_ACCESS_BUCKETS = frozenset(
+    {
+        constants.TRASH_BUCKET,
+        constants.SDK_GS_BUCKET,
+        f"staging-{constants.SDK_GS_BUCKET}",
+    }
+)
+
+
+def uses_uniform_bucket_level_access(gs_uri: str) -> bool:
+    """Return True if gs_uri targets a bucket with uniform bucket-level access.
+
+    Buckets with uniform bucket-level access reject per-object ACL flags (such
+    as `gsutil cp -a public-read`), so callers must omit `acl` when uploading
+    to them.
+
+    Args:
+        gs_uri: A `gs://bucket` or `gs://bucket/path` URI.
+
+    Returns:
+        True if the URI targets a bucket configured with uniform bucket-level
+        access.
+    """
+    return (
+        PathIsGs(gs_uri)
+        and extract_gs_bucket(gs_uri) in _UNIFORM_BUCKET_LEVEL_ACCESS_BUCKETS
+    )

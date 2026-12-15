@@ -1185,3 +1185,44 @@ def test_gcs_bundle_and_upload(
             copy.assert_not_called()
         else:
             copy.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ["bucket", "expected_acl"],
+    [
+        ("some_bucket", "public-read"),
+        ("chromiumos-sdk", None),
+        ("staging-chromiumos-sdk", None),
+    ],
+)
+def test_gcs_upload_acl(
+    template_proto: Wrapper, bucket: str, expected_acl: Optional[str]
+) -> None:
+    """Verify per-object ACLs are omitted for uniform bucket-level access."""
+    proto = subtools_pb2.SubtoolPackage()
+    proto.CopyFrom(GCS_PACKAGE_PROTO)
+    proto.gcs_export_options.bucket = bucket
+    template_proto.work_root.mkdir()
+    subtool = subtool_lib.Subtool(
+        message=text_format.MessageToString(proto),
+        path=template_proto.work_root / "my_subtool.proto",
+        work_root=template_proto.work_root,
+    )
+
+    with mock.patch.object(
+        portage_util,
+        "FindPackageNamesForFiles",
+        return_value=[package_info.parse(FAKE_BELONGS_PACKAGE)],
+    ):
+        subtool.bundle()
+        subtool.prepare_upload()
+
+    uploader = subtool_lib.BundledSubtools([subtool.metadata_dir])
+
+    with (
+        mock.patch.object(gs.GSContext, "Exists", return_value=False),
+        mock.patch.object(gs.GSContext, "Copy") as copy,
+    ):
+        uploader.upload(use_production=True, dryrun=False)
+        copy.assert_called_once()
+        assert copy.call_args.kwargs["acl"] == expected_acl
