@@ -375,21 +375,6 @@ LINTER_CODES = {
 }
 
 
-@validate.require("sysroot.build_target.name")
-@validate.require("start_time")
-@validate.validation_complete
-def EmergeAndUploadLints(
-    request: toolchain_pb2.DashboardLintRequest,
-    response: toolchain_pb2.DashboardLintResponse,
-    _config,
-) -> None:
-    """Lint all platform2 packages and uploads lints to GS"""
-    board = request.sysroot.build_target.name
-    response.gs_path = toolchain.emerge_and_upload_lints(
-        board, request.start_time
-    )
-
-
 @faux.all_empty
 @validate.exists("sysroot.path")
 @validate.require("packages")

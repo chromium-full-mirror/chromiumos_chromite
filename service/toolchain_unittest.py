@@ -8,7 +8,6 @@ import collections
 import os
 from pathlib import Path
 from typing import NamedTuple
-from unittest import mock
 
 from chromite.lib import cros_test_lib
 from chromite.lib.parser import package_info
@@ -445,29 +444,3 @@ class BuildLinterTests(cros_test_lib.MockTempDirTestCase):
         tricium_clang_tidy.filter_tidy_lints = tmp_filter_tidy_lints
 
         self.assertCountEqual(lints, expected_findings)
-
-
-class TestEmergeAndUploadLints(cros_test_lib.RunCommandTestCase):
-    """Unit tests for emerge_and_upload_lints"""
-
-    def setUp(self) -> None:
-        self.rc.AddCmdResult(
-            [
-                "lint_package",
-                "--fetch-only",
-                "--json",
-                "--no-clippy",
-                "--no-staticcheck",
-            ],
-            stdout="linting output",
-        )
-
-    @mock.patch.object(toolchain.gs.GSContext, "CreateWithContents")
-    def testEmergeAndUploadLints(self, copy_mock) -> None:
-        used_gs_path = toolchain.emerge_and_upload_lints("atlas", 9999)
-        target_gs_path = (
-            "gs://chromeos-toolchain-artifacts/code-health/9999/atlas.json"
-        )
-
-        self.assertEqual(used_gs_path, target_gs_path)
-        copy_mock.assert_called_with(target_gs_path, b"linting output")

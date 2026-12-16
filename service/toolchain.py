@@ -15,7 +15,6 @@ from typing import Iterable, NamedTuple, Optional
 from chromite.lib import chroot_util
 from chromite.lib import cros_build_lib
 from chromite.lib import ensure_bootstrap
-from chromite.lib import gs
 from chromite.lib import osutils
 from chromite.lib import portage_util
 from chromite.lib.parser import package_info
@@ -77,36 +76,6 @@ class LinterFinding(NamedTuple):
     # Variably-sized tuple.
     suggested_fixes: Iterable[SuggestedFix]
     package: package_info.PackageInfo
-
-
-def emerge_and_upload_lints(board: str, start_time: int) -> str:
-    """Lints all platform2 packages, returns the GS bucket uploaded to."""
-    cros_build_lib.run(
-        ["cros", "build-packages", f"--board={board}"],
-        extra_env={"WITH_TIDY": "tricium"},
-    )
-
-    lints_fname = f"{board}.json"
-    gs_file = (
-        f"gs://chromeos-toolchain-artifacts/code-health/{start_time}/"
-        f"{lints_fname}"
-    )
-    logging.info("Uploading lints to %s", gs_file)
-
-    lints_result = cros_build_lib.run(
-        [
-            "lint_package",
-            "--fetch-only",
-            "--json",
-            "--no-clippy",
-            "--no-staticcheck",
-        ],
-        stdout=True,
-    )
-
-    ctx = gs.GSContext()
-    ctx.CreateWithContents(gs_file, lints_result.stdout)
-    return gs_file
 
 
 def strip_package_version(package: str) -> str:
