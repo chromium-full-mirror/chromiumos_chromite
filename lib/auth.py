@@ -4,8 +4,10 @@
 
 """Functions for authenticating HTTP requests with OAuth2 tokens."""
 
+from collections.abc import Sequence
 import logging
 import os
+import subprocess
 
 from chromite.lib import cipd
 from chromite.lib import cros_build_lib
@@ -15,6 +17,13 @@ REFRESH_STATUS_CODES = [401]
 
 # Retry times on get_access_token
 RETRY_GET_ACCESS_TOKEN = 3
+
+# OAuth2 scopes needed by luci-auth to authenticate Git-on-Borg / Gerrit HTTP
+# requests, matching depot_tools' LuciContextAuthenticator.
+_GERRIT_OAUTH_SCOPES = (
+    "https://www.googleapis.com/auth/userinfo.email",
+    "https://www.googleapis.com/auth/gerritcodereview",
+)
 
 
 class AccessTokenError(Exception):
@@ -111,31 +120,108 @@ def Login(service_account_json=None) -> None:
         )
 
 
-def GitCreds(service_account_json=None):
-    """Get the git credential using git-credential-luci.
+def _GetLuciAuthToken(scopes: Sequence[str]) -> str | None:
+    """Fetches an OAuth2 access token via luci-auth.
+
+    Unlike git-credential-luci (which disables credential helpers), luci-auth
+    supports LUCI_AUTH_CREDENTIAL_HELPER (such as sso-cred-helper backed by a
+    7-day LOAS2 gcert).
 
     Args:
-        service_account_json: A optional path to a service account.
+        scopes: OAuth2 scopes to request.
 
     Returns:
-        The git credential if the command succeeded;
-
-    Raises:
-        AccessTokenError if token command failed.
+        The OAuth2 access token, or None if luci-auth fails or returns empty
+        output.
     """
-    cmd = [GetLuciGitCreds(), "get"]
-    if service_account_json and os.path.isfile(service_account_json):
-        cmd += ["-service-account-json=%s" % service_account_json]
-
-    result = cros_build_lib.run(
-        cmd, print_cmd=False, capture_output=True, check=False, encoding="utf-8"
-    )
+    try:
+        command = [GetLuciAuth(), "token", "-scopes", " ".join(scopes)]
+        result = cros_build_lib.run(
+            command,
+            print_cmd=False,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            check=False,
+            encoding="utf-8",
+            input=subprocess.DEVNULL,
+        )
+    except (cipd.Error, cros_build_lib.RunCommandError) as e:
+        logging.debug("luci-auth token failed: %s", e)
+        return None
 
     if result.returncode:
+        logging.debug(
+            "luci-auth token failed (rc=%s): %s",
+            result.returncode,
+            (result.stderr or "").strip(),
+        )
+        return None
+
+    token = (result.stdout or "").strip()
+    if not token:
+        logging.debug("luci-auth token returned empty output.")
+        return None
+
+    return token
+
+
+def GitCreds(
+    service_account_json: str | os.PathLike[str] | None = None,
+) -> str:
+    """Gets a Git-on-Borg OAuth2 credential.
+
+    When LUCI_AUTH_CREDENTIAL_HELPER is set (such as sso-cred-helper on Googler
+    Cloudtops using 7-day LOAS2 gcert), prefers luci-auth because
+    git-credential-luci disables credential helpers. Falls back to
+    git-credential-luci when no credential helper is configured, a service
+    account is specified, or luci-auth fails.
+
+    Args:
+        service_account_json: Optional path to a service account JSON file.
+
+    Returns:
+        The Git-on-Borg OAuth2 access token.
+
+    Raises:
+        AccessTokenError: If no credential could be fetched.
+    """
+    if not service_account_json and os.environ.get(
+        "LUCI_AUTH_CREDENTIAL_HELPER"
+    ):
+        token = _GetLuciAuthToken(_GERRIT_OAUTH_SCOPES)
+        if token:
+            return token
+
+    try:
+        command = [GetLuciGitCreds(), "get"]
+        if service_account_json and os.path.isfile(service_account_json):
+            command += [f"-service-account-json={service_account_json}"]
+
+        result = cros_build_lib.run(
+            command,
+            print_cmd=False,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            check=False,
+            encoding="utf-8",
+            input=subprocess.DEVNULL,
+        )
+    except (cipd.Error, cros_build_lib.RunCommandError) as e:
+        logging.debug("git-credential-luci failed: %s", e)
+        raise AccessTokenError("Unable to fetch git credential.") from e
+
+    if result.returncode:
+        logging.debug(
+            "git-credential-luci failed (rc=%s): %s",
+            result.returncode,
+            (result.stderr or "").strip(),
+        )
         raise AccessTokenError("Unable to fetch git credential.")
 
-    for line in result.stdout.splitlines():
+    for line in (result.stdout or "").splitlines():
         if line.startswith("password="):
-            return line.split("password=")[1].strip()
+            password = line.removeprefix("password=").strip()
+            if password:
+                return password
 
     raise AccessTokenError("Unable to fetch git credential.")
