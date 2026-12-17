@@ -4,6 +4,7 @@
 
 """Operations to work with the SDK chroot."""
 
+import collections.abc
 import dataclasses
 import json
 import logging
@@ -36,6 +37,37 @@ from chromite.utils import key_value_store
 # Version of the Manifest file being generated for SDK artifacts. Should be
 # incremented for major format changes.
 PACKAGE_MANIFEST_VERSION = "1"
+
+# Normalized GS bucket allowlists (without "gs://" prefix) for SDK uprevs.
+_BINHOST_GS_BUCKET = "chromeos-prebuilt"
+ALLOWED_SDK_GS_BUCKETS = frozenset(
+    {
+        constants.SDK_GS_BUCKET,
+        f"staging-{constants.SDK_GS_BUCKET}",
+    }
+)
+ALLOWED_BINHOST_GS_BUCKETS = frozenset(
+    {
+        _BINHOST_GS_BUCKET,
+        f"staging-{_BINHOST_GS_BUCKET}",
+    }
+)
+_ALLOWED_BUCKET_PAIRS = frozenset(
+    {
+        (_BINHOST_GS_BUCKET, None),
+        (_BINHOST_GS_BUCKET, ""),
+        (_BINHOST_GS_BUCKET, constants.SDK_GS_BUCKET),
+        (
+            f"staging-{_BINHOST_GS_BUCKET}",
+            f"staging-{constants.SDK_GS_BUCKET}",
+        ),
+    }
+)
+
+# Strict safe-character patterns for values written into shell-sourced files
+# (sdk_version.conf, prebuilt.conf, make.conf.amd64-host) and GS URIs.
+_SAFE_VERSION_RE = re.compile(r"^[A-Za-z0-9]+([._-][A-Za-z0-9]+)*$")
+_SAFE_TOOLCHAIN_TEMPLATE_RE = re.compile(r"^[A-Za-z0-9._/-]+$")
 
 
 class Error(Exception):
@@ -614,6 +646,89 @@ def get_latest_version() -> str:
     return _get_remote_latest_file_value("LATEST_SDK")
 
 
+def _validate_gs_bucket(
+    bucket_uri: str,
+    allowed_buckets: collections.abc.Set[str],
+    *,
+    allow_empty: bool = False,
+) -> str:
+    """Normalize a GS bucket URI and verify it against an allowlist.
+
+    Accepts bare bucket names ("my-bucket") or "gs://"-prefixed URIs with at
+    most a single trailing slash ("gs://my-bucket", "gs://my-bucket/"). Rejects
+    any scheme other than "gs://", path suffixes after the bucket name,
+    whitespace/control characters, and buckets outside `allowed_buckets`.
+
+    Args:
+        bucket_uri: Input bucket name or gs:// URI.
+        allowed_buckets: Set of allowed normalized bucket names.
+        allow_empty: Whether to permit the exact empty string "".
+
+    Returns:
+        Normalized bucket name without "gs://" prefix or trailing "/".
+
+    Raises:
+        ValueError: If `bucket_uri` is empty when `allow_empty` is False, or if
+            the normalized bucket is not in `allowed_buckets`.
+    """
+    if bucket_uri == "":
+        if allow_empty:
+            return ""
+        raise ValueError("GS bucket URI must not be empty.")
+
+    normalized = bucket_uri.removeprefix(gs_urls_util.BASE_GS_URL).removesuffix(
+        "/"
+    )
+    if normalized not in allowed_buckets:
+        raise ValueError(
+            f"GS bucket {normalized!r} (from {bucket_uri!r}) is not in "
+            f"allowlist {sorted(allowed_buckets)}."
+        )
+    return normalized
+
+
+def _validate_safe_version(version: str, field_name: str = "version") -> None:
+    """Validate that a version string contains only safe characters.
+
+    Args:
+        version: Version string to validate.
+        field_name: Parameter name included in the error message on failure.
+
+    Raises:
+        ValueError: If `version` is empty or contains disallowed characters.
+    """
+    if not _SAFE_VERSION_RE.fullmatch(version):
+        raise ValueError(
+            f"Invalid {field_name} {version!r}: must contain only "
+            "alphanumeric segments separated by single '.', '_', or '-'."
+        )
+
+
+def _validate_toolchain_tarball_template(template: str) -> None:
+    """Validate that a toolchain tarball template is safe and well-formed.
+
+    Args:
+        template: Relative path template containing `%(target)s`.
+
+    Raises:
+        ValueError: If `template` lacks `%(target)s`, contains invalid path
+            segments (empty, '.', or '..'), or contains unsafe characters.
+    """
+    if "%(target)s" not in template:
+        raise ValueError(
+            "Toolchain tarball template doesn't contain %(target)s: " + template
+        )
+    if {"", ".", ".."} & set(template.split("/")):
+        raise ValueError(
+            f"Invalid path segment in toolchain tarball template: {template!r}"
+        )
+    sanitized = template.replace("%(target)s", "target")
+    if not _SAFE_TOOLCHAIN_TEMPLATE_RE.fullmatch(sanitized):
+        raise ValueError(
+            f"Unsafe characters in toolchain tarball template: {template!r}"
+        )
+
+
 def _uprev_local_sdk_version_file(
     new_sdk_version: str,
     new_toolchain_tarball_template: str,
@@ -627,7 +742,7 @@ def _uprev_local_sdk_version_file(
         new_sdk_gs_bucket: The new value for SDK_BUCKET. If None, don't modify.
             (But the empty string is a meaningful value!) This may either
             include or exclude the "gs://" prefix.
-            Examples: "gs://my-bucket", "my-bucket".
+            Examples: "gs://staging-chromiumos-sdk", "chromiumos-sdk".
             If the given bucket is equal to the default SDK bucket, then instead
             the empty string will be written to the file so that Chromite can
             continue to use the default, whatever it may be.
@@ -636,22 +751,22 @@ def _uprev_local_sdk_version_file(
         True if changes were made, else False.
 
     Raises:
-        ValueError: If the toolchain tarball template is malformatted.
+        ValueError: If any input fails validation or `new_sdk_gs_bucket` is
+            not in the allowlist.
     """
-    if "%(target)s" not in new_toolchain_tarball_template:
-        raise ValueError(
-            "Toolchain tarball template doesn't contain %(target)s: "
-            + new_toolchain_tarball_template
-        )
+    _validate_safe_version(new_sdk_version, "new_sdk_version")
+    _validate_toolchain_tarball_template(new_toolchain_tarball_template)
     new_values = {
         "SDK_LATEST_VERSION": new_sdk_version,
         "TC_PATH": new_toolchain_tarball_template,
     }
     if new_sdk_gs_bucket is not None:
-        new_sdk_gs_bucket = gs_urls_util.extract_gs_bucket(new_sdk_gs_bucket)
-        if new_sdk_gs_bucket == constants.SDK_GS_BUCKET:
-            new_sdk_gs_bucket = ""
-        new_values["SDK_BUCKET"] = new_sdk_gs_bucket
+        normalized_bucket = _validate_gs_bucket(
+            new_sdk_gs_bucket, ALLOWED_SDK_GS_BUCKETS, allow_empty=True
+        )
+        if normalized_bucket == constants.SDK_GS_BUCKET:
+            normalized_bucket = ""
+        new_values["SDK_BUCKET"] = normalized_bucket
     logging.info(
         "Updating SDK version file (%s)", constants.SDK_VERSION_FILE_FULL_PATH
     )
@@ -677,8 +792,13 @@ def _uprev_local_host_prebuilts_files(
 
     Returns:
         A list of files that were actually modified, if any.
+
+    Raises:
+        ValueError: If `binhost_gs_bucket` is not in the allowlist or
+            `binhost_version` is invalid.
     """
-    bucket = gs_urls_util.extract_gs_bucket(binhost_gs_bucket)
+    bucket = _validate_gs_bucket(binhost_gs_bucket, ALLOWED_BINHOST_GS_BUCKETS)
+    _validate_safe_version(binhost_version, "binhost_version")
     modified_paths: list[Path] = []
     for conf_path, new_binhost_value in (
         (
@@ -842,7 +962,31 @@ def uprev_sdk_and_prebuilts(
 
     Returns:
         List of absolute paths to modified files.
+
+    Raises:
+        ValueError: If any bucket URI, SDK version, or toolchain tarball
+            template fails validation, or if `binhost_gs_bucket` and
+            `sdk_gs_bucket` form a mismatched prod/staging pair.
     """
+    # Validate all inputs upfront before modifying any local files.
+    _validate_safe_version(sdk_version, "sdk_version")
+    _validate_toolchain_tarball_template(toolchain_tarball_template)
+    normalized_binhost = _validate_gs_bucket(
+        binhost_gs_bucket, ALLOWED_BINHOST_GS_BUCKETS
+    )
+    normalized_sdk = (
+        None
+        if sdk_gs_bucket is None
+        else _validate_gs_bucket(
+            sdk_gs_bucket, ALLOWED_SDK_GS_BUCKETS, allow_empty=True
+        )
+    )
+    if (normalized_binhost, normalized_sdk) not in _ALLOWED_BUCKET_PAIRS:
+        raise ValueError(
+            f"Mismatched prod/staging GS buckets: "
+            f"binhost={normalized_binhost!r}, sdk={normalized_sdk!r}."
+        )
+
     modified_paths = []
     if _uprev_local_sdk_version_file(
         sdk_version,

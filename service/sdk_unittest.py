@@ -710,7 +710,7 @@ SDK_BUCKET="%(sdk_bucket)s"
 
     # Contents of the host prebuilt file. Intended to be %-interpolated.
     _prebuilt_file_template = (
-        'FULL_BINHOST="gs://chromeos-prebuilt/board/amd64-host/'
+        'FULL_BINHOST="gs://%(bucket)s/board/amd64-host/'
         'chroot-%(version)s/packages/"\n'
     )
 
@@ -740,7 +740,7 @@ PKGDIR="/var/lib/portage/pkgs"
 
 PORT_LOGDIR="/var/log/portage"
 
-FULL_BINHOST="gs://chromeos-prebuilt/host/amd64/amd64-host/chroot-%(version)s/packages/"
+FULL_BINHOST="gs://%(bucket)s/host/amd64/amd64-host/chroot-%(version)s/packages/"
 PORTAGE_BINHOST="$FULL_BINHOST"
 
 GENTOO_MIRRORS="https://commondatastorage.googleapis.com/chromeos-localmirror"
@@ -777,11 +777,13 @@ source make.conf.host_setup
                 }
             if filepath.name == "prebuilt.conf":
                 return self._prebuilt_file_template % {
-                    "version": self._old_version
+                    "bucket": "chromeos-prebuilt",
+                    "version": self._old_version,
                 }
             if filepath.name == "make.conf.amd64-host":
                 return self._make_conf_amd64_template % {
-                    "version": self._old_version
+                    "bucket": "chromeos-prebuilt",
+                    "version": self._old_version,
                 }
             raise ValueError(f"Unexpected path in mock ReadText: {filepath}")
 
@@ -801,6 +803,7 @@ source make.conf.host_setup
         input_prebuilts_bucket: str,
         input_sdk_bucket: Optional[str],
         expected_new_sdk_bucket: str,
+        expected_binhost_bucket: str = "chromeos-prebuilt",
     ) -> None:
         """Test making a genuine update.
 
@@ -811,6 +814,8 @@ source make.conf.host_setup
                 the "sdk_gs_bucket" kwarg.
             expected_new_sdk_bucket: The value that we expect to see written
                 to the new file.
+            expected_binhost_bucket: The normalized binhost bucket expected in
+                prebuilt.conf and make.conf.amd64-host.
         """
         new_version = "2022.02.02.222222"
         new_tc_path = "path/to/%(target)s/toolchain.tar.xz"
@@ -840,11 +845,19 @@ source make.conf.host_setup
         )
         self._write_file_patch.assert_any_call(
             constants.HOST_PREBUILT_CONF_FILE_FULL_PATH,
-            self._prebuilt_file_template % {"version": new_version},
+            self._prebuilt_file_template
+            % {
+                "bucket": expected_binhost_bucket,
+                "version": new_version,
+            },
         )
         self._write_file_patch.assert_any_call(
             constants.MAKE_CONF_AMD64_HOST_FILE_FULL_PATH,
-            self._make_conf_amd64_template % {"version": new_version},
+            self._make_conf_amd64_template
+            % {
+                "bucket": expected_binhost_bucket,
+                "version": new_version,
+            },
         )
 
     def test_update_where_sdk_bucket_is_none(self) -> None:
@@ -866,19 +879,138 @@ source make.conf.host_setup
         We expect the gs:// prefix to be stripped.
         """
         self._test_update(
-            "gs://chromeos-prebuilt",
-            "gs://new-chromiumos-sdk",
-            "new-chromiumos-sdk",
+            "gs://staging-chromeos-prebuilt",
+            "gs://staging-chromiumos-sdk",
+            "staging-chromiumos-sdk",
+            expected_binhost_bucket="staging-chromeos-prebuilt",
         )
 
     def test_update_where_sdk_bucket_has_no_prefix(self) -> None:
         """Test an update where the buckets have no gs:// prefix."""
         self._test_update(
-            "chromeos-prebuilt", "new-chromiumos-sdk", "new-chromiumos-sdk"
+            "staging-chromeos-prebuilt",
+            "staging-chromiumos-sdk",
+            "staging-chromiumos-sdk",
+            expected_binhost_bucket="staging-chromeos-prebuilt",
         )
 
     def test_update_sdk_bucket_to_default_value(self) -> None:
         self._test_update("chromeos-prebuilt", "chromiumos-sdk", "")
+
+    def test_update_where_buckets_have_trailing_slash(self) -> None:
+        """Test that a single trailing slash is normalized cleanly."""
+        self._test_update(
+            "gs://chromeos-prebuilt/",
+            "gs://chromiumos-sdk/",
+            "",
+        )
+
+    def test_rejects_invalid_buckets(self) -> None:
+        """Test that invalid sdk_gs_bucket and binhost_gs_bucket raise."""
+        invalid_sdk_buckets = (
+            "gs://evil-bucket",
+            "gs://chromiumos-sdk/evil",
+            "https://chromiumos-sdk",
+            "gs://",
+            "gs://chromiumos-sdk\n",
+        )
+        for bad_bucket in invalid_sdk_buckets:
+            with self.subTest(sdk_gs_bucket=bad_bucket):
+                with self.assertRaises(ValueError):
+                    sdk.uprev_sdk_and_prebuilts(
+                        "2022.02.02.222222",
+                        "path/to/%(target)s/toolchain.tar.xz",
+                        "gs://chromeos-prebuilt",
+                        sdk_gs_bucket=bad_bucket,
+                    )
+
+        invalid_binhost_buckets = (
+            "gs://evil-bucket",
+            "gs://chromeos-prebuilt/evil",
+            "https://chromeos-prebuilt",
+            "gs://",
+            "gs://chromeos-prebuilt\n",
+            "",
+        )
+        for bad_bucket in invalid_binhost_buckets:
+            with self.subTest(binhost_gs_bucket=bad_bucket):
+                with self.assertRaises(ValueError):
+                    sdk.uprev_sdk_and_prebuilts(
+                        "2022.02.02.222222",
+                        "path/to/%(target)s/toolchain.tar.xz",
+                        bad_bucket,
+                    )
+
+        # Verify private helpers also enforce bucket validation directly.
+        with self.assertRaises(ValueError):
+            sdk._uprev_local_sdk_version_file(  # pylint: disable=protected-access
+                "2022.02.02.222222",
+                "path/to/%(target)s/toolchain.tar.xz",
+                new_sdk_gs_bucket="gs://evil-bucket",
+            )
+        with self.assertRaises(ValueError):
+            sdk._uprev_local_host_prebuilts_files(  # pylint: disable=protected-access
+                "gs://evil-bucket",
+                "chroot-2022.02.02.222222",
+            )
+        self._write_file_patch.assert_not_called()
+
+    def test_rejects_mismatched_prod_and_staging_buckets(self) -> None:
+        """Test that mixing prod and staging buckets raises ValueError."""
+        mismatched_pairs = (
+            ("gs://chromeos-prebuilt", "gs://staging-chromiumos-sdk"),
+            ("gs://staging-chromeos-prebuilt", "gs://chromiumos-sdk"),
+            ("gs://staging-chromeos-prebuilt", None),
+            ("gs://staging-chromeos-prebuilt", ""),
+        )
+        for binhost_bucket, sdk_bucket in mismatched_pairs:
+            with self.subTest(binhost=binhost_bucket, sdk=sdk_bucket):
+                with self.assertRaises(ValueError):
+                    sdk.uprev_sdk_and_prebuilts(
+                        "2022.02.02.222222",
+                        "path/to/%(target)s/toolchain.tar.xz",
+                        binhost_bucket,
+                        sdk_gs_bucket=sdk_bucket,
+                    )
+        self._write_file_patch.assert_not_called()
+
+    def test_rejects_invalid_sdk_version(self) -> None:
+        """Test that invalid or shell-injecting sdk_version raises ValueError."""
+        bad_versions = (
+            "",
+            '2022.02.02";id;#',
+            "2022.02.02\nEVIL=1",
+            "../evil",
+            "2022..02",
+        )
+        for bad_version in bad_versions:
+            with self.subTest(sdk_version=bad_version):
+                with self.assertRaises(ValueError):
+                    sdk.uprev_sdk_and_prebuilts(
+                        bad_version,
+                        "path/to/%(target)s/toolchain.tar.xz",
+                        "gs://chromeos-prebuilt",
+                    )
+        self._write_file_patch.assert_not_called()
+
+    def test_rejects_invalid_toolchain_tarball_template(self) -> None:
+        """Test that invalid toolchain templates raise ValueError."""
+        bad_templates = (
+            "path/to/missing_placeholder/toolchain.tar.xz",
+            "/abs/path/%(target)s/toolchain.tar.xz",
+            "path/../%(target)s/toolchain.tar.xz",
+            'path/%(target)s";id;#',
+            "path/%(target)s\nEVIL=1",
+        )
+        for bad_template in bad_templates:
+            with self.subTest(toolchain_tarball_template=bad_template):
+                with self.assertRaises(ValueError):
+                    sdk.uprev_sdk_and_prebuilts(
+                        "2022.02.02.222222",
+                        bad_template,
+                        "gs://chromeos-prebuilt",
+                    )
+        self._write_file_patch.assert_not_called()
 
 
 class UprevToolchainVirtualsSdkTest(cros_test_lib.MockTempDirTestCase):
