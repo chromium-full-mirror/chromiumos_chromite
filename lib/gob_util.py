@@ -120,13 +120,40 @@ GOB_CONFLICT_ERRORS_RE = re.compile(
 
 GOB_ERROR_REASON_CLOSED_CHANGE = "CLOSED CHANGE"
 
+# Bare *.googlesource.com hostnames allowed to receive GoB OAuth2 Bearer
+# tokens, preventing credentials from leaking to non-Google hosts or URL
+# userinfo smuggling (matching depot_tools' gerrit_util._IsGooglesourceHost).
+_GOOGLESOURCE_HOST_RE = re.compile(
+    r"(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+googlesource\.com",
+    re.ASCII | re.IGNORECASE,
+)
+
+
+def _IsGooglesourceHost(host: str) -> bool:
+    """Returns whether host is a bare *.googlesource.com hostname."""
+    return _GOOGLESOURCE_HOST_RE.fullmatch(host) is not None
+
 
 class Error(Exception):
     """Base Error class for the module."""
 
 
 class SsoNotSupportedError(Error):
-    """Error type when SSO credentials are not supported."""
+    """Error type when SSO credentials are not supported.
+
+    Attributes:
+        warning: Optional warning to log if fallback auth also fails.
+    """
+
+    def __init__(self, message: str = "", warning: str | None = None) -> None:
+        """Initializes the error with an optional fallback warning.
+
+        Args:
+            message: Exception message.
+            warning: Optional warning to log if fallback auth also fails.
+        """
+        super().__init__(message)
+        self.warning = warning
 
 
 class GOBError(Error):
@@ -247,9 +274,7 @@ def GetSsoConfig(host: str) -> tuple[dict[str, str], dict[str, str], str]:
                 cookies[key] = value
         return cookies
 
-    gob = host.split(".")[0]
-    if gob.endswith("-review"):
-        gob = gob[:-7]
+    gob = host.lower().split(".", 1)[0].removesuffix("-review")
 
     cmd = ["git-remote-sso", "--print_config", f"sso://{gob}"]
     try:
@@ -262,12 +287,17 @@ def GetSsoConfig(host: str) -> tuple[dict[str, str], dict[str, str], str]:
             encoding="utf-8",
         )
     except cros_build_lib.RunCommandError as e:
-        # Only warn on Googler systems with SSO tools installed.
-        if not isinstance(e.exception, FileNotFoundError):
-            logging.warning("Unable to get SSO config: %s", e.result.stderr)
-        raise SsoNotSupportedError(
-            "git-remote-sso not found. Unable to get SSO creds."
-        )
+        if isinstance(e.exception, FileNotFoundError):
+            raise SsoNotSupportedError(
+                "git-remote-sso not found. Unable to get SSO creds."
+            ) from e
+        # Defer warning until fallback auth also fails, since 7-day LOAS2 gcert
+        # can still authenticate via luci-auth after the 20h CorpSSO cookie
+        # expires.
+        detail = (e.result.stderr or "").strip() or str(e).strip()
+        warning = f"Unable to get SSO config: {detail}"
+        logging.debug("%s", warning)
+        raise SsoNotSupportedError(warning, warning=warning) from e
 
     config = key_value_store.LoadData(result.stdout)
     proxy = config.get("http.proxy", "localhost:999")
@@ -285,10 +315,16 @@ def GetSsoConfig(host: str) -> tuple[dict[str, str], dict[str, str], str]:
     # we use a canned git operation to warm up the cookies.
     # b/342644760
     if not cookies:
-        result = _refresh_sso_creds()
-        if result.returncode:
-            logging.warning("SSO refresh failed with: %s", result.stderr)
+        refresh_result = _refresh_sso_creds()
         cookies = _read_sso_creds(cookie_path, git_host)
+        if refresh_result.returncode:
+            detail = (
+                refresh_result.stderr or ""
+            ).strip() or f"exit code {refresh_result.returncode}"
+            warning = f"SSO refresh failed with: {detail}"
+            logging.debug("%s", warning)
+            if not cookies:
+                raise SsoNotSupportedError(warning, warning=warning)
 
     headers = ParseConfig(config_path)
     return cookies, headers, proxy
@@ -344,7 +380,8 @@ def CreateHttpReq(
     """Returns a https connection request object to a gerrit service."""
     path = "/a/" + path.lstrip("/")
     headers = headers or {}
-    if _InAppengine():
+    is_googlesource_host = _IsGooglesourceHost(host)
+    if is_googlesource_host and _InAppengine():
         # TODO(phobbs) how can we choose to only run this on GCE / AppEngine?
         credentials = _GetAppCredentials()
         try:
@@ -360,24 +397,30 @@ def CreateHttpReq(
             pass
 
     protocol = "https"
-    # Determine if we have SSO creds. If so, use them.
-    try:
-        cookies, sso_headers, proxy = GetSsoConfig(host)
-        if cookies and sso_headers:
-            # Good SSO creds found. Let's use a trusted host.
-            host = host.replace("googlesource.com", "git.corp.google.com")
-            # SSO requires us to make an http request via uplink (go/uplink)
-            protocol = "http"
-            os.environ["http_proxy"] = proxy
-            headers.update(sso_headers)
-        else:
-            cookies = GetCookies(host, path)
-    except SsoNotSupportedError:
-        cookies = GetCookies(host, path)
+    sso_warning: str | None = None
+    # Restrict ambient SSO and LUCI auth to bare *.googlesource.com hosts so
+    # credentials cannot leak to non-Google hosts or spoofed URLs.
+    if is_googlesource_host:
+        try:
+            sso_cookies, sso_headers, proxy = GetSsoConfig(host)
+            if sso_cookies and sso_headers:
+                # Good SSO creds found. Let's use a trusted host.
+                host_prefix = host.lower().removesuffix(".googlesource.com")
+                host = f"{host_prefix}.git.corp.google.com"
+                # SSO requires us to make an http request via uplink (go/uplink)
+                protocol = "http"
+                os.environ["http_proxy"] = proxy
+                headers.update(sso_headers)
+                if "Cookie" not in headers:
+                    headers["Cookie"] = "; ".join(
+                        f"{name}={value}" for name, value in sso_cookies.items()
+                    )
+        except SsoNotSupportedError as e:
+            sso_warning = e.warning
 
     # Add relevant cookies and authorization creds. Prefer LUCI auth over
     # cookies.
-    if "Authorization" not in headers:
+    if "Authorization" not in headers and is_googlesource_host:
         try:
             git_creds = auth.GitCreds()
         except auth.AccessTokenError:
@@ -386,12 +429,15 @@ def CreateHttpReq(
             headers.setdefault("Authorization", "Bearer %s" % git_creds)
             logging.debug("Using LUCI git cred for GoB authorization.")
 
-    if "Cookie" not in headers:
+    if "Authorization" not in headers and "Cookie" not in headers:
+        cookies = GetCookies(host, path)
         if cookies:
             headers["Cookie"] = "; ".join(
-                "%s=%s" % (n, v) for n, v in cookies.items()
+                f"{name}={value}" for name, value in cookies.items()
             )
         else:
+            if sso_warning:
+                logging.warning("%s", sso_warning)
             logging.debug(
                 "No gitcookies file, Appengine credentials, or LUCI git creds "
                 "found."

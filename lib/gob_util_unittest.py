@@ -7,6 +7,7 @@
 import base64
 import http.client
 import json
+import os
 from pathlib import Path
 import tempfile
 import time
@@ -15,9 +16,11 @@ import urllib.request
 
 import pytest
 
+from chromite.lib import auth
 from chromite.lib import constants
 from chromite.lib import cros_build_lib
 from chromite.lib import cros_test_lib
+from chromite.lib import git
 from chromite.lib import gob_util
 from chromite.lib import timeout_util
 
@@ -381,6 +384,310 @@ class GetSsoConfigTest(cros_test_lib.MockTempDirTestCase):
             capture_output=True,
             encoding="utf-8",
         )
+
+    def test_given_sso_error_when_get_sso_config_then_attaches_warning(
+        self,
+    ) -> None:
+        dbg_run_mock = self.PatchObject(
+            cros_build_lib,
+            "dbg_run",
+            side_effect=cros_build_lib.RunCommandError(
+                "git-remote-sso failed",
+                cros_build_lib.CompletedProcess(
+                    args=["git-remote-sso"],
+                    returncode=1,
+                    stderr="CorpSSO login required\n",
+                ),
+            ),
+            autospec=True,
+        )
+
+        with self.assertNoLogs(level="WARNING"):
+            with self.assertRaises(
+                gob_util.SsoNotSupportedError
+            ) as caught_error:
+                gob_util.GetSsoConfig("CHROMIUM-REVIEW.GOOGLESOURCE.COM")
+
+        dbg_run_mock.assert_called_once()
+        self.assertEqual(
+            dbg_run_mock.call_args.args[0],
+            ["git-remote-sso", "--print_config", "sso://chromium"],
+        )
+        self.assertEqual(
+            caught_error.exception.warning,
+            "Unable to get SSO config: CorpSSO login required",
+        )
+
+    def test_given_blank_stderr_when_get_sso_config_then_uses_error_text(
+        self,
+    ) -> None:
+        self.PatchObject(
+            cros_build_lib,
+            "dbg_run",
+            side_effect=cros_build_lib.RunCommandError(
+                "git-remote-sso failed",
+                cros_build_lib.CompletedProcess(
+                    args=["git-remote-sso"],
+                    returncode=1,
+                    stderr="  \n",
+                ),
+            ),
+            autospec=True,
+        )
+
+        with self.assertNoLogs(level="WARNING"):
+            with self.assertRaises(
+                gob_util.SsoNotSupportedError
+            ) as caught_error:
+                gob_util.GetSsoConfig("chromium-review.googlesource.com")
+
+        self.assertIsNotNone(caught_error.exception.warning)
+        warning = caught_error.exception.warning or ""
+        self.assertStartsWith(warning, "Unable to get SSO config: ")
+        self.assertIn("git-remote-sso failed", warning)
+
+    def test_given_missing_sso_when_get_sso_config_then_warning_none(
+        self,
+    ) -> None:
+        self.PatchObject(
+            cros_build_lib,
+            "dbg_run",
+            side_effect=cros_build_lib.RunCommandError(
+                "git-remote-sso not found",
+                cros_build_lib.CompletedProcess(
+                    args=["git-remote-sso"],
+                    returncode=127,
+                    stderr="",
+                ),
+                exception=FileNotFoundError(),
+            ),
+            autospec=True,
+        )
+
+        with self.assertNoLogs(level="WARNING"):
+            with self.assertRaises(
+                gob_util.SsoNotSupportedError
+            ) as caught_error:
+                gob_util.GetSsoConfig("chromium-review.googlesource.com")
+
+        self.assertIsNone(caught_error.exception.warning)
+
+    def test_given_refresh_error_when_get_sso_config_then_attaches_warning(
+        self,
+    ) -> None:
+        cookie_file = self.tempdir / "cookies.txt"
+        config_file = self.tempdir / "gitconfig"
+        self.PatchObject(
+            cros_build_lib,
+            "dbg_run",
+            side_effect=[
+                cros_build_lib.CompletedProcess(
+                    args=["git-remote-sso", "--print_config"],
+                    returncode=0,
+                    stdout=(
+                        "http.proxy=localhost:1234\n"
+                        f"http.cookiefile={cookie_file}.999\n"
+                        f"include.path={config_file}\n"
+                    ),
+                    stderr="",
+                ),
+                cros_build_lib.CompletedProcess(
+                    args=["git-remote-sso"],
+                    returncode=1,
+                    stdout="",
+                    stderr="  \n",
+                ),
+            ],
+            autospec=True,
+        )
+        config_file.write_text(
+            "[http]\n\tExtraHeader = Authorization: Basic token\n",
+            encoding="utf-8",
+        )
+
+        with self.assertNoLogs(level="WARNING"):
+            with self.assertRaises(
+                gob_util.SsoNotSupportedError
+            ) as caught_error:
+                gob_util.GetSsoConfig("chromium-review.googlesource.com")
+
+        self.assertEqual(
+            caught_error.exception.warning,
+            "SSO refresh failed with: exit code 1",
+        )
+
+
+class CreateHttpReqTest(cros_test_lib.MockTestCase):
+    """Unittests for CreateHttpReq() authentication fallbacks."""
+
+    def setUp(self) -> None:
+        self.PatchDict(os.environ)
+        os.environ.pop("GAE_VERSION", None)
+        self.get_sso_config_mock = self.PatchObject(
+            gob_util,
+            "GetSsoConfig",
+            side_effect=gob_util.SsoNotSupportedError(
+                "git-remote-sso failed",
+                warning="Unable to get SSO config: CorpSSO login required",
+            ),
+            autospec=True,
+        )
+        self.get_cookies_mock = self.PatchObject(
+            gob_util, "GetCookies", return_value={}, autospec=True
+        )
+        self.git_creds_mock = self.PatchObject(
+            auth,
+            "GitCreds",
+            side_effect=auth.AccessTokenError("Unable to fetch credential."),
+            autospec=True,
+        )
+        self.PatchObject(
+            git, "GetGitRepoRevision", return_value="abc123", autospec=True
+        )
+
+    def test_given_sso_active_when_create_http_req_then_uses_corp_host(
+        self,
+    ) -> None:
+        self.get_sso_config_mock.side_effect = None
+        self.get_sso_config_mock.return_value = (
+            {"sid": "sso-cookie"},
+            {"Authorization": "Basic sso-token"},
+            "localhost:999",
+        )
+
+        with self.assertNoLogs(level="WARNING"):
+            request = gob_util.CreateHttpReq(
+                "CHROMIUM-REVIEW.GOOGLESOURCE.COM",
+                "changes/1234/detail",
+            )
+
+        self.assertEqual(
+            request.full_url,
+            "http://chromium-review.git.corp.google.com/a/changes/1234/detail",
+        )
+        self.assertEqual(request.get_header("Authorization"), "Basic sso-token")
+        self.assertEqual(request.get_header("Cookie"), "sid=sso-cookie")
+        self.git_creds_mock.assert_not_called()
+        self.get_cookies_mock.assert_not_called()
+
+    def test_given_sso_error_and_git_creds_when_create_http_req_then_quiet(
+        self,
+    ) -> None:
+        self.get_cookies_mock.return_value = {"o": "stale-cookie"}
+        self.git_creds_mock.side_effect = None
+        self.git_creds_mock.return_value = "loas2-bearer-token"
+
+        with self.assertNoLogs(level="WARNING"):
+            request = gob_util.CreateHttpReq(
+                "chromium-review.googlesource.com",
+                "changes/1234/detail",
+            )
+
+        self.assertEqual(
+            request.full_url,
+            "https://chromium-review.googlesource.com/a/changes/1234/detail",
+        )
+        self.assertEqual(
+            request.get_header("Authorization"),
+            "Bearer loas2-bearer-token",
+        )
+        self.assertIsNone(request.get_header("Cookie"))
+        self.get_cookies_mock.assert_not_called()
+
+    def test_given_empty_sso_and_git_creds_when_create_http_req_then_bearer(
+        self,
+    ) -> None:
+        self.get_sso_config_mock.side_effect = None
+        self.get_sso_config_mock.return_value = ({}, {}, "localhost:999")
+        self.git_creds_mock.side_effect = None
+        self.git_creds_mock.return_value = "loas2-bearer-token"
+
+        with self.assertNoLogs(level="WARNING"):
+            request = gob_util.CreateHttpReq(
+                "chromium-review.googlesource.com",
+                "changes/1234/detail",
+            )
+
+        self.assertEqual(
+            request.full_url,
+            "https://chromium-review.googlesource.com/a/changes/1234/detail",
+        )
+        self.assertEqual(
+            request.get_header("Authorization"),
+            "Bearer loas2-bearer-token",
+        )
+
+    def test_given_sso_and_git_creds_fail_when_create_http_req_then_warns(
+        self,
+    ) -> None:
+        with self.assertLogs(level="WARNING") as captured_logs:
+            request = gob_util.CreateHttpReq(
+                "chromium-review.googlesource.com",
+                "changes/1234/detail",
+            )
+
+        self.assertIsNone(request.get_header("Authorization"))
+        self.assertIn(
+            "Unable to get SSO config: CorpSSO login required",
+            "\n".join(captured_logs.output),
+        )
+
+    def test_given_sso_error_and_cookies_when_create_http_req_then_quiet(
+        self,
+    ) -> None:
+        self.get_cookies_mock.return_value = {"o": "cookie-token"}
+
+        with self.assertNoLogs(level="WARNING"):
+            request = gob_util.CreateHttpReq(
+                "chromium-review.googlesource.com",
+                "changes/1234/detail",
+            )
+
+        self.assertEqual(request.get_header("Cookie"), "o=cookie-token")
+
+    def test_given_missing_sso_when_create_http_req_then_no_warning(
+        self,
+    ) -> None:
+        self.get_sso_config_mock.side_effect = gob_util.SsoNotSupportedError(
+            "git-remote-sso not found.", warning=None
+        )
+
+        with self.assertNoLogs(level="WARNING"):
+            request = gob_util.CreateHttpReq(
+                "chromium-review.googlesource.com",
+                "changes/1234/detail",
+            )
+
+        self.assertIsNone(request.get_header("Authorization"))
+
+    def test_given_non_google_host_when_create_http_req_then_skips_auth(
+        self,
+    ) -> None:
+        self.PatchDict(os.environ, {"GAE_VERSION": "test"})
+        app_creds_mock = self.PatchObject(
+            gob_util, "_GetAppCredentials", autospec=True
+        )
+        self.git_creds_mock.side_effect = None
+        self.git_creds_mock.return_value = "loas2-bearer-token"
+
+        for untrusted_host in (
+            "review.coreboot.org",
+            "googlesource.com",
+            "chromium-review.googlesource.com:443",
+            "chromium-review.googlesource.com.evil.com",
+            "chromium-review.googlesource.com:443@evil.com",
+            "evil.com@chromium-review.googlesource.com",
+        ):
+            with self.subTest(untrusted_host=untrusted_host):
+                with self.assertNoLogs(level="WARNING"):
+                    request = gob_util.CreateHttpReq(
+                        untrusted_host, "changes/1234/detail"
+                    )
+                self.assertIsNone(request.get_header("Authorization"))
+
+        app_creds_mock.assert_not_called()
+        self.get_sso_config_mock.assert_not_called()
+        self.git_creds_mock.assert_not_called()
 
 
 @pytest.mark.network_test
