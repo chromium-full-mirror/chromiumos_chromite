@@ -7,6 +7,7 @@
 import json
 import os
 from pathlib import Path
+from typing import Optional
 
 import pytest
 
@@ -19,6 +20,7 @@ from chromite.lib import osutils
 from chromite.lib import partial_mock
 from chromite.lib import portage_util
 from chromite.lib.parser import package_info
+from chromite.test import portage_testables
 from chromite.utils.parser import portage_md5_cache
 
 
@@ -2360,3 +2362,355 @@ def test_get_cache_file(tmp_path) -> None:
     cache.parent.mkdir(parents=True)
     cache.touch()
     assert portage_util.get_cache_file(ebuild) == cache
+
+
+def _find_uprev_candidates_for_pkg(
+    overlay: portage_testables.Overlay,
+    category: str,
+    package: str,
+    allow_manual_uprev: bool = False,
+    subdir_support: bool = False,
+):
+    """Helper to run _FindUprevCandidates on a package dir in an overlay."""
+    pkg_dir = overlay.path / category / package
+    files = [str(p) for p in pkg_dir.iterdir()]
+    return portage_util._FindUprevCandidates(
+        files, allow_manual_uprev, subdir_support
+    )
+
+
+def test_find_uprev_candidates_empty_and_non_ebuilds(tmp_path: Path) -> None:
+    """Empty file lists and non-ebuild files return None."""
+    assert portage_util._FindUprevCandidates([], False, False) is None
+
+    pkg_dir = tmp_path / "overlay" / "cat" / "pkg"
+    pkg_dir.mkdir(parents=True)
+    manifest = pkg_dir / "Manifest"
+    manifest.write_text("", encoding="utf-8")
+    metadata = pkg_dir / "metadata.xml"
+    metadata.write_text("", encoding="utf-8")
+    assert (
+        portage_util._FindUprevCandidates(
+            [str(manifest), str(metadata)], False, False
+        )
+        is None
+    )
+
+
+def test_find_uprev_candidates_ignores_symlinks(tmp_path: Path) -> None:
+    """Symlinked ebuilds are ignored."""
+    overlay = portage_testables.Overlay(tmp_path / "overlay", "test-overlay")
+    overlay.add_package(
+        portage_testables.Package(
+            category="cat",
+            package="pkg",
+            version="9999",
+            keywords="~*",
+            inherit="cros-workon",
+        )
+    )
+    pkg_dir = overlay.path / "cat" / "pkg"
+    unstable_ebuild = pkg_dir / "pkg-9999.ebuild"
+    symlink_ebuild = pkg_dir / "pkg-0.0.1-r1.ebuild"
+    symlink_ebuild.symlink_to(unstable_ebuild)
+
+    result = _find_uprev_candidates_for_pkg(overlay, "cat", "pkg")
+    assert result is not None
+    assert result.ebuild_path == str(unstable_ebuild)
+
+    # A directory containing only a symlinked ebuild returns None.
+    assert (
+        portage_util._FindUprevCandidates([str(symlink_ebuild)], False, False)
+        is None
+    )
+
+
+def test_find_uprev_candidates_non_workon(tmp_path: Path) -> None:
+    """Non-cros-workon packages return None."""
+    overlay = portage_testables.Overlay(tmp_path / "overlay", "test-overlay")
+    overlay.add_package(
+        portage_testables.Package(
+            category="cat",
+            package="pkg",
+            version="1.0.0",
+            keywords="*",
+        )
+    )
+    overlay.add_package(
+        portage_testables.Package(
+            category="cat",
+            package="pkg",
+            version="9999",
+            keywords="~*",
+        )
+    )
+    assert _find_uprev_candidates_for_pkg(overlay, "cat", "pkg") is None
+
+
+def test_find_uprev_candidates_stable_and_unstable(tmp_path: Path) -> None:
+    """Returns the stable ebuild when both stable and 9999 ebuilds exist."""
+    overlay = portage_testables.Overlay(tmp_path / "overlay", "test-overlay")
+    overlay.add_package(
+        portage_testables.Package(
+            category="cat",
+            package="pkg",
+            version="9999",
+            keywords="~*",
+            inherit="cros-workon",
+        )
+    )
+    overlay.add_package(
+        portage_testables.Package(
+            category="cat",
+            package="pkg",
+            version="0.0.1-r1",
+            keywords="*",
+            inherit="cros-workon",
+        )
+    )
+    # Non-workon ebuild in the same directory should be ignored.
+    overlay.add_package(
+        portage_testables.Package(
+            category="cat",
+            package="pkg",
+            version="0.0.2",
+            keywords="*",
+        )
+    )
+
+    result = _find_uprev_candidates_for_pkg(overlay, "cat", "pkg")
+    assert result is not None
+    assert result.version == "0.0.1-r1"
+
+
+def test_find_uprev_candidates_only_unstable(tmp_path: Path) -> None:
+    """Returns the 9999 ebuild when no stable ebuild exists."""
+    overlay = portage_testables.Overlay(tmp_path / "overlay", "test-overlay")
+    overlay.add_package(
+        portage_testables.Package(
+            category="cat",
+            package="pkg",
+            version="9999",
+            keywords="~*",
+            inherit="cros-workon",
+        )
+    )
+
+    result = _find_uprev_candidates_for_pkg(overlay, "cat", "pkg")
+    assert result is not None
+    assert result.version == "9999"
+
+
+def test_find_uprev_candidates_missing_unstable_raises(tmp_path: Path) -> None:
+    """Raises Error when a stable workon ebuild exists without a 9999 ebuild."""
+    overlay = portage_testables.Overlay(tmp_path / "overlay", "test-overlay")
+    overlay.add_package(
+        portage_testables.Package(
+            category="cat",
+            package="pkg",
+            version="0.0.1-r1",
+            keywords="*",
+            inherit="cros-workon",
+        )
+    )
+
+    with pytest.raises(portage_util.Error, match="Missing 9999 ebuild"):
+        _find_uprev_candidates_for_pkg(overlay, "cat", "pkg")
+
+
+def test_find_uprev_candidates_stable_9999_raises(tmp_path: Path) -> None:
+    """Raises Error when the 9999 ebuild has stable KEYWORDS."""
+    overlay = portage_testables.Overlay(tmp_path / "overlay", "test-overlay")
+    overlay.add_package(
+        portage_testables.Package(
+            category="cat",
+            package="pkg",
+            version="9999",
+            keywords="*",
+            inherit="cros-workon",
+        )
+    )
+
+    with pytest.raises(
+        portage_util.Error, match="KEYWORDS in 9999 ebuild should not be stable"
+    ):
+        _find_uprev_candidates_for_pkg(overlay, "cat", "pkg")
+
+
+def test_find_uprev_candidates_multiple_unstable_raises(tmp_path: Path) -> None:
+    """Raises AssertionError when multiple unstable workon ebuilds exist."""
+    overlay = portage_testables.Overlay(tmp_path / "overlay", "test-overlay")
+    overlay.add_package(
+        portage_testables.Package(
+            category="cat",
+            package="pkg",
+            version="9999",
+            keywords="~*",
+            inherit="cros-workon",
+        )
+    )
+    overlay.add_package(
+        portage_testables.Package(
+            category="cat",
+            package="pkg",
+            version="0.0.1",
+            keywords="~*",
+            inherit="cros-workon",
+        )
+    )
+
+    with pytest.raises(AssertionError, match="Found multiple unstable ebuilds"):
+        _find_uprev_candidates_for_pkg(overlay, "cat", "pkg")
+
+
+def test_find_uprev_candidates_multiple_stable_revisions(
+    tmp_path: Path,
+) -> None:
+    """Returns the highest revision when multiple stable revisions exist."""
+    overlay = portage_testables.Overlay(tmp_path / "overlay", "test-overlay")
+    overlay.add_package(
+        portage_testables.Package(
+            category="cat",
+            package="pkg",
+            version="9999",
+            keywords="~*",
+            inherit="cros-workon",
+        )
+    )
+    for version in ("0.0.1-r1", "0.0.1-r3", "0.0.1-r2"):
+        overlay.add_package(
+            portage_testables.Package(
+                category="cat",
+                package="pkg",
+                version=version,
+                keywords="*",
+                inherit="cros-workon",
+            )
+        )
+
+    result = _find_uprev_candidates_for_pkg(overlay, "cat", "pkg")
+    assert result is not None
+    assert result.version == "0.0.1-r3"
+
+
+def test_find_uprev_candidates_multiple_stable_versions_raises(
+    tmp_path: Path,
+) -> None:
+    """Raises Error when multiple stable base versions exist."""
+    overlay = portage_testables.Overlay(tmp_path / "overlay", "test-overlay")
+    overlay.add_package(
+        portage_testables.Package(
+            category="cat",
+            package="pkg",
+            version="9999",
+            keywords="~*",
+            inherit="cros-workon",
+        )
+    )
+    for version in ("0.0.1-r1", "0.0.2-r1"):
+        overlay.add_package(
+            portage_testables.Package(
+                category="cat",
+                package="pkg",
+                version=version,
+                keywords="*",
+                inherit="cros-workon",
+            )
+        )
+
+    with pytest.raises(
+        portage_util.Error, match="Found multiple stable ebuild versions"
+    ):
+        _find_uprev_candidates_for_pkg(overlay, "cat", "pkg")
+
+
+@pytest.mark.parametrize(
+    "stable_manual,unstable_manual,allow_manual_uprev,expected_version",
+    [
+        # Manual uprev in both stable and unstable.
+        (True, True, False, None),
+        (True, True, True, "0.0.1-r1"),
+        # Manual uprev in unstable only (b/187792626): ignored when disallowed
+        # without raising Missing 9999 ebuild error.
+        (False, True, False, None),
+        (False, True, True, "0.0.1-r1"),
+        # Manual uprev in stable only: falls back to unstable when disallowed.
+        (True, False, False, "9999"),
+        (True, False, True, "0.0.1-r1"),
+    ],
+)
+def test_find_uprev_candidates_manual_uprev(
+    tmp_path: Path,
+    stable_manual: bool,
+    unstable_manual: bool,
+    allow_manual_uprev: bool,
+    expected_version: Optional[str],
+) -> None:
+    """Verify CROS_WORKON_MANUAL_UPREV handling across stable/unstable."""
+    overlay = portage_testables.Overlay(tmp_path / "overlay", "test-overlay")
+    unstable_vars = {"CROS_WORKON_MANUAL_UPREV": "1"} if unstable_manual else {}
+    stable_vars = {"CROS_WORKON_MANUAL_UPREV": "1"} if stable_manual else {}
+    overlay.add_package(
+        portage_testables.Package(
+            category="cat",
+            package="pkg",
+            version="9999",
+            keywords="~*",
+            inherit="cros-workon",
+            **unstable_vars,
+        )
+    )
+    overlay.add_package(
+        portage_testables.Package(
+            category="cat",
+            package="pkg",
+            version="0.0.1-r1",
+            keywords="*",
+            inherit="cros-workon",
+            **stable_vars,
+        )
+    )
+
+    result = _find_uprev_candidates_for_pkg(
+        overlay, "cat", "pkg", allow_manual_uprev=allow_manual_uprev
+    )
+    if expected_version is None:
+        assert result is None
+    else:
+        assert result is not None
+        assert result.version == expected_version
+
+
+@pytest.mark.parametrize(
+    "allow_manual_uprev,expected_version",
+    [
+        (False, None),
+        (True, "9999"),
+    ],
+)
+def test_find_uprev_candidates_manual_uprev_only_unstable(
+    tmp_path: Path,
+    allow_manual_uprev: bool,
+    expected_version: Optional[str],
+) -> None:
+    """Verify manual uprev when only the 9999 ebuild exists."""
+    overlay = portage_testables.Overlay(tmp_path / "overlay", "test-overlay")
+    overlay.add_package(
+        portage_testables.Package(
+            category="cat",
+            package="pkg",
+            version="9999",
+            keywords="~*",
+            inherit="cros-workon",
+            CROS_WORKON_MANUAL_UPREV="1",
+        )
+    )
+
+    result = _find_uprev_candidates_for_pkg(
+        overlay, "cat", "pkg", allow_manual_uprev=allow_manual_uprev
+    )
+    if expected_version is None:
+        assert result is None
+    else:
+        assert result is not None
+        assert result.version == expected_version
