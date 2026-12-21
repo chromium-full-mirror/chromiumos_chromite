@@ -12,6 +12,7 @@ from chromite.api.controller import packages as packages_controller
 from chromite.api.gen.chromite.api import binhost_pb2
 from chromite.api.gen.chromite.api import packages_pb2
 from chromite.api.gen.chromiumos import common_pb2
+from chromite.api.gen.chromiumos import prebuilts_cloud_pb2
 from chromite.lib import build_target_lib
 from chromite.lib import constants
 from chromite.lib import cros_build_lib
@@ -1154,13 +1155,21 @@ class NeedsChromeSourceTest(
         self.board = "board"
         self.sysroot = self.tempdir
 
-    def _GetRequest(self, compile_source=False):
+    def _GetRequest(
+        self,
+        compile_source=False,
+        binhost_lookup_service_data=None,
+    ):
         """Helper to build a request."""
         request = packages_pb2.NeedsChromeSourceRequest()
 
         request.install_request.sysroot.path = str(self.sysroot)
         request.install_request.sysroot.build_target.name = self.board
         request.install_request.flags.compile_source = compile_source
+        if binhost_lookup_service_data:
+            request.install_request.binhost_lookup_service_data.CopyFrom(
+                binhost_lookup_service_data
+            )
 
         return request
 
@@ -1216,6 +1225,38 @@ class NeedsChromeSourceTest(
                 self.response.packages[0].category,
                 self.response.packages[0].package_name,
             ),
+        )
+
+    def testForwardsBinhostLookupServiceData(self) -> None:
+        """Verify binhost_lookup_service_data is forwarded to the service."""
+        result = packages_service.NeedsChromeSourceResult(
+            needs_chrome_source=False,
+            builds_chrome=True,
+            packages=[],
+            missing_chrome_prebuilt=False,
+            missing_follower_prebuilt=False,
+            local_uprev=False,
+        )
+        service_mock = self.PatchObject(
+            packages_service, "needs_chrome_source", return_value=result
+        )
+        lookup_data = prebuilts_cloud_pb2.BinhostLookupServiceData(
+            snapshot_shas=["sha1", "sha2"],
+            private=True,
+        )
+
+        packages_controller.NeedsChromeSource(
+            self._GetRequest(binhost_lookup_service_data=lookup_data),
+            self.response,
+            self.api_config,
+        )
+
+        service_mock.assert_called_once_with(
+            build_target_lib.BuildTarget(self.board),
+            compile_source=False,
+            packages=[],
+            useflags=[],
+            binhost_lookup_service_data=lookup_data,
         )
 
 

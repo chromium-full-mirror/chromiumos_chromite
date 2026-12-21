@@ -75,7 +75,9 @@ def main(argv) -> None:
 
     board = opts.build_target_name
 
-    portage_binhost = portage_util.PortageqEnvvar("PORTAGE_BINHOST", board)
+    portage_binhost = portage_util.PortageqEnvvar(
+        "PORTAGE_BINHOST", board, allow_undefined=True
+    )
     logging.info("PORTAGE_BINHOST: %s", portage_binhost)
 
     results = {}

@@ -1050,6 +1050,106 @@ class LookupBinhostsTest(cros_test_lib.MockTestCase):
         )
 
 
+class ResolveBinhostsTest(cros_test_lib.MockTestCase):
+    """Tests for resolve_binhosts."""
+
+    def setUp(self) -> None:
+        self.portageq_envvar_mock = self.PatchObject(
+            portage_util,
+            "PortageqEnvvar",
+            return_value=(
+                "gs://prebuilt/board/postsubmit-new/packages "
+                "gs://prebuilt/board/cq-old/packages"
+            ),
+        )
+        self.lookup_binhosts_mock = self.PatchObject(binhost, "lookup_binhosts")
+
+    def testLookupServiceOverridesPostsubmitAndKeepsCq(self) -> None:
+        """Lookup service binhosts replace non-CQ binhosts and keep CQ ones."""
+        lookup_data = prebuilts_cloud_pb2.BinhostLookupServiceData(
+            snapshot_shas=["sha1", "sha2"],
+            private=True,
+        )
+        self.lookup_binhosts_mock.return_value = [
+            "gs://prebuilt/board/postsubmit-pinned/packages",
+        ]
+
+        result = binhost.resolve_binhosts(
+            MOCK_BUILD_TARGET,
+            binhost_lookup_service_data=lookup_data,
+        )
+
+        self.lookup_binhosts_mock.assert_called_once_with(
+            build_target=MOCK_BUILD_TARGET,
+            binhost_lookup_service_data=lookup_data,
+        )
+        self.assertEqual(
+            result,
+            [
+                "gs://prebuilt/board/postsubmit-pinned/packages",
+                "gs://prebuilt/board/cq-old/packages",
+            ],
+        )
+
+    def testEmptyLookupFallsBackToMakeConf(self) -> None:
+        """Empty lookup response falls back to make.conf.board binhosts."""
+        self.lookup_binhosts_mock.return_value = []
+
+        result = binhost.resolve_binhosts(MOCK_BUILD_TARGET)
+
+        self.assertEqual(
+            result,
+            [
+                "gs://prebuilt/board/postsubmit-new/packages",
+                "gs://prebuilt/board/cq-old/packages",
+            ],
+        )
+
+    def testFalsyLookupEntriesFallBackToMakeConf(self) -> None:
+        """Lookup responses with only empty/None URIs fall back to make.conf."""
+        self.lookup_binhosts_mock.return_value = ["", None]
+
+        result = binhost.resolve_binhosts(MOCK_BUILD_TARGET)
+
+        self.assertEqual(
+            result,
+            [
+                "gs://prebuilt/board/postsubmit-new/packages",
+                "gs://prebuilt/board/cq-old/packages",
+            ],
+        )
+
+    def testLookupErrorFallsBackToMakeConf(self) -> None:
+        """Lookup service exceptions fall back to make.conf.board binhosts."""
+        self.lookup_binhosts_mock.side_effect = (
+            binhost.BinhostsLookupServiceError("boom")
+        )
+
+        result = binhost.resolve_binhosts(MOCK_BUILD_TARGET)
+
+        self.assertEqual(
+            result,
+            [
+                "gs://prebuilt/board/postsubmit-new/packages",
+                "gs://prebuilt/board/cq-old/packages",
+            ],
+        )
+
+    def testUndefinedMakeConfBinhost(self) -> None:
+        """Undefined PORTAGE_BINHOST in make.conf.board is handled cleanly."""
+        self.portageq_envvar_mock.return_value = None
+        self.lookup_binhosts_mock.return_value = [
+            "gs://prebuilt/board/postsubmit-pinned/packages",
+        ]
+
+        result = binhost.resolve_binhosts(MOCK_BUILD_TARGET)
+
+        self.assertEqual(
+            result,
+            ["gs://prebuilt/board/postsubmit-pinned/packages"],
+        )
+
+
 @pytest.mark.parametrize(
     "uri,expected",
     [

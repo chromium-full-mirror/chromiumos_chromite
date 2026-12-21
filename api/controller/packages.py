@@ -423,12 +423,16 @@ def NeedsChromeSource(request, response, _config) -> None:
         for pi in request.install_request.packages
     ]
     use_flags = [f.flag for f in request.install_request.use_flags]
+    binhost_lookup_service_data = (
+        request.install_request.binhost_lookup_service_data
+    )
 
     result = packages.needs_chrome_source(
         build_target,
         compile_source=compile_source,
         packages=pkgs,
         useflags=use_flags,
+        binhost_lookup_service_data=binhost_lookup_service_data,
     )
 
     # Record everything in the response.

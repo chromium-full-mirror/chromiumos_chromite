@@ -15,6 +15,7 @@ from unittest import mock
 import pytest
 
 import chromite as cr
+from chromite.api.gen.chromiumos import prebuilts_cloud_pb2
 from chromite.lib import build_target_lib
 from chromite.lib import chromeos_version
 from chromite.lib import chroot_lib
@@ -31,6 +32,7 @@ from chromite.lib import portage_util
 from chromite.lib import uprev_lib
 from chromite.lib.parser import package_info
 from chromite.service import android
+from chromite.service import binhost
 from chromite.service import dependency
 from chromite.service import packages
 
@@ -652,6 +654,61 @@ class HasPrebuiltTest(cros_test_lib.MockTestCase):
         expected = "%s %s" % (existing_flags, new_flags)
         patch.assert_called_with(
             "cat/pkg-1.2.3", board=None, extra_env={"USE": expected}
+        )
+
+    def test_binhosts(self) -> None:
+        """Test binhosts get propagated as PORTAGE_BINHOST."""
+        patch = self.PatchObject(portage_util, "HasPrebuilt", return_value=True)
+
+        packages.has_prebuilt(
+            "cat/pkg-1.2.3",
+            binhosts=["gs://binhost/a", "gs://binhost/b"],
+        )
+        patch.assert_called_with(
+            "cat/pkg-1.2.3",
+            board=None,
+            extra_env={"PORTAGE_BINHOST": "gs://binhost/a gs://binhost/b"},
+        )
+
+    def test_use_flags_and_binhosts(self) -> None:
+        """Test use flags and binhosts are merged into extra_env."""
+        patch = self.PatchObject(portage_util, "HasPrebuilt", return_value=True)
+        self.PatchObject(os.environ, "get", return_value="")
+
+        packages.has_prebuilt(
+            "cat/pkg-1.2.3",
+            useflags=["flag1", "flag2"],
+            binhosts=["gs://binhost/a"],
+        )
+        patch.assert_called_with(
+            "cat/pkg-1.2.3",
+            board=None,
+            extra_env={
+                "USE": "flag1 flag2",
+                "PORTAGE_BINHOST": "gs://binhost/a",
+            },
+        )
+
+    def test_empty_binhosts(self) -> None:
+        """Test an explicit empty binhost list clears PORTAGE_BINHOST."""
+        patch = self.PatchObject(portage_util, "HasPrebuilt", return_value=True)
+
+        packages.has_prebuilt("cat/pkg-1.2.3", binhosts=[])
+        patch.assert_called_with(
+            "cat/pkg-1.2.3",
+            board=None,
+            extra_env={"PORTAGE_BINHOST": ""},
+        )
+
+    def test_binhosts_string(self) -> None:
+        """Test a string binhosts value is passed directly without splitting."""
+        patch = self.PatchObject(portage_util, "HasPrebuilt", return_value=True)
+
+        packages.has_prebuilt("cat/pkg-1.2.3", binhosts="gs://binhost/a")
+        patch.assert_called_with(
+            "cat/pkg-1.2.3",
+            board=None,
+            extra_env={"PORTAGE_BINHOST": "gs://binhost/a"},
         )
 
 
@@ -1827,6 +1884,13 @@ class GetLatestVersionTest(cros_test_lib.TestCase):
 class NeedsChromeSourceTest(cros_test_lib.MockTestCase):
     """Tests for needs_chrome_source."""
 
+    def setUp(self) -> None:
+        self.resolve_binhosts_mock = self.PatchObject(
+            binhost,
+            "resolve_binhosts",
+            return_value=["gs://prebuilt/board/postsubmit/packages"],
+        )
+
     def _build_graph(self, with_chrome: bool, with_followers: bool):
         root = "/build/build_target"
         foo_bar = package_info.parse("foo/bar-1")
@@ -2030,6 +2094,80 @@ class NeedsChromeSourceTest(cros_test_lib.MockTestCase):
         self.assertTrue(result.missing_chrome_prebuilt)
         self.assertTrue(result.missing_follower_prebuilt)
         self.assertTrue(result.local_uprev)
+
+    def test_resolves_and_passes_binhosts(self) -> None:
+        """Test binhost_lookup_service_data is resolved once and forwarded."""
+        graph = self._build_graph(with_chrome=True, with_followers=True)
+        self.PatchObject(
+            depgraph, "get_sysroot_dependency_graph", return_value=graph
+        )
+        has_prebuilt_mock = self.PatchObject(
+            packages, "has_prebuilt", return_value=True
+        )
+        self.PatchObject(
+            packages,
+            "uprev_chrome",
+            return_value=uprev_lib.UprevVersionedResult(),
+        )
+        resolved = ["gs://prebuilt/board/pinned/packages"]
+        self.resolve_binhosts_mock.return_value = resolved
+        lookup_data = prebuilts_cloud_pb2.BinhostLookupServiceData(
+            snapshot_shas=["sha1"],
+            private=True,
+        )
+        build_target = build_target_lib.BuildTarget("build_target")
+
+        result = packages.needs_chrome_source(
+            build_target,
+            binhost_lookup_service_data=lookup_data,
+        )
+
+        self.assertFalse(result.needs_chrome_source)
+        self.resolve_binhosts_mock.assert_called_once_with(
+            build_target=build_target,
+            binhost_lookup_service_data=lookup_data,
+        )
+        expected_calls = [
+            mock.call(
+                mock.ANY,
+                build_target=build_target,
+                useflags=None,
+                binhosts=resolved,
+            ),
+        ] + [
+            mock.call(
+                pkg,
+                build_target=build_target,
+                useflags=None,
+                binhosts=resolved,
+            )
+            for pkg in constants.OTHER_CHROME_PACKAGES
+        ]
+        has_prebuilt_mock.assert_has_calls(expected_calls)
+
+    def test_skips_binhost_resolution_when_unused(self) -> None:
+        """Test binhost lookup is skipped for compile_source or no chrome."""
+        graph = self._build_graph(with_chrome=True, with_followers=True)
+        self.PatchObject(
+            depgraph, "get_sysroot_dependency_graph", return_value=graph
+        )
+        self.PatchObject(packages, "has_prebuilt", return_value=True)
+        self.PatchObject(
+            packages,
+            "uprev_chrome",
+            return_value=uprev_lib.UprevVersionedResult(),
+        )
+        build_target = build_target_lib.BuildTarget("build_target")
+
+        packages.needs_chrome_source(build_target, compile_source=True)
+        self.resolve_binhosts_mock.assert_not_called()
+
+        empty_graph = self._build_graph(with_chrome=False, with_followers=False)
+        self.PatchObject(
+            depgraph, "get_sysroot_dependency_graph", return_value=empty_graph
+        )
+        packages.needs_chrome_source(build_target)
+        self.resolve_binhosts_mock.assert_not_called()
 
 
 class GetTargetVersionTest(cros_test_lib.RunCommandTestCase):

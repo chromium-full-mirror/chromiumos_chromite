@@ -42,10 +42,12 @@ from chromite.lib import sysroot_lib
 from chromite.lib import uprev_lib
 from chromite.lib.parser import package_info
 from chromite.service import android
+from chromite.service import binhost as binhost_service
 from chromite.utils.parser import ebuild_manifest
 
 
 if TYPE_CHECKING:
+    from chromite.api.gen.chromiumos import prebuilts_cloud_pb2
     from chromite.lib import build_target_lib
     from chromite.lib import chroot_lib
 
@@ -2089,6 +2091,7 @@ def has_prebuilt(
     atom: str,
     build_target: "build_target_lib.BuildTarget" = None,
     useflags: Union[Iterable[str], str] = None,
+    binhosts: Optional[Union[Iterable[str], str]] = None,
 ) -> bool:
     """Check if a prebuilt exists.
 
@@ -2098,6 +2101,8 @@ def has_prebuilt(
             SDK if not provided.
         useflags: Any additional USE flags that should be set. May be a string
             of properly formatted USE flags, or an iterable of individual flags.
+        binhosts: Optional binhost URIs to pass as PORTAGE_BINHOST. May be a
+            space-separated string of URIs, or an iterable of individual URIs.
 
     Returns:
         True if there is an available prebuilt, False otherwise.
@@ -2105,7 +2110,7 @@ def has_prebuilt(
     assert atom
 
     board = build_target.name if build_target else None
-    extra_env = None
+    extra_env = {}
     if useflags:
         new_flags = useflags
         if not isinstance(useflags, str):
@@ -2113,8 +2118,14 @@ def has_prebuilt(
 
         existing = os.environ.get("USE", "")
         final_flags = "%s %s" % (existing, new_flags)
-        extra_env = {"USE": final_flags.strip()}
-    return portage_util.HasPrebuilt(atom, board=board, extra_env=extra_env)
+        extra_env["USE"] = final_flags.strip()
+    if binhosts is not None:
+        extra_env["PORTAGE_BINHOST"] = (
+            binhosts if isinstance(binhosts, str) else " ".join(binhosts)
+        )
+    return portage_util.HasPrebuilt(
+        atom, board=board, extra_env=extra_env or None
+    )
 
 
 def builds(atom, build_target, packages=None):
@@ -2137,6 +2148,9 @@ def needs_chrome_source(
     compile_source=False,
     packages: Optional[list[package_info.PackageInfo]] = None,
     useflags=None,
+    binhost_lookup_service_data: Optional[
+        "prebuilts_cloud_pb2.BinhostLookupServiceData"
+    ] = None,
 ):
     """Check if the chrome source is needed.
 
@@ -2179,6 +2193,12 @@ def needs_chrome_source(
             [pkg for pkg, builds_pkg in builds_follower.items() if builds_pkg]
         )
     else:
+        binhosts = None
+        if builds_chrome or any(builds_follower.values()):
+            binhosts = binhost_service.resolve_binhosts(
+                build_target=build_target,
+                binhost_lookup_service_data=binhost_lookup_service_data,
+            )
         # Check chrome itself.
         if builds_chrome:
             logging.info(
@@ -2190,6 +2210,7 @@ def needs_chrome_source(
                 chrome_cpvr,
                 build_target=build_target,
                 useflags=useflags,
+                binhosts=binhosts,
             )
             if not has_chrome_prebuilt:
                 pkgs_needing_prebuilts.append(chrome_cpvr)
@@ -2204,7 +2225,10 @@ def needs_chrome_source(
                 useflags,
             )
             prebuilt = has_prebuilt(
-                pkg, build_target=build_target, useflags=useflags
+                pkg,
+                build_target=build_target,
+                useflags=useflags,
+                binhosts=binhosts,
             )
             has_follower_prebuilts &= prebuilt
             if not prebuilt:

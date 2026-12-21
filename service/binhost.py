@@ -922,3 +922,48 @@ def lookup_binhosts(
     binhost_gs_uris.reverse()
 
     return binhost_gs_uris
+
+
+def resolve_binhosts(
+    build_target: "build_target_lib.BuildTarget",
+    binhost_lookup_service_data: Optional[
+        prebuilts_cloud_pb2.BinhostLookupServiceData
+    ] = None,
+) -> list[str]:
+    """Resolve the effective PORTAGE_BINHOST list for a build target.
+
+    Queries the binhost lookup service and merges the result with any CQ
+    binhosts from make.conf.board, falling back to make.conf.board if the
+    lookup service returns no binhosts or fails.
+
+    Args:
+        build_target: Details of the build target.
+        binhost_lookup_service_data: Data needed for fetching binhosts.
+
+    Returns:
+        Ordered list of binhost URIs to pass as PORTAGE_BINHOST.
+    """
+    # Get the pre-existing list of binhosts specified by make.conf.board.
+    make_conf_binhosts = GetBinhosts(build_target)
+    chrome_binhosts = [x for x in make_conf_binhosts if "cq-" in x]
+    target_binhosts = [x for x in make_conf_binhosts if "cq-" not in x]
+
+    fetched_binhosts = None
+    try:
+        fetched_binhosts = lookup_binhosts(
+            build_target=build_target,
+            binhost_lookup_service_data=binhost_lookup_service_data,
+        )
+        logging.info(
+            "Binhosts fetched from the lookup service: %s", fetched_binhosts
+        )
+    # Do not block on any exceptions thrown from the lookup service.
+    except Exception as e:
+        logging.info("Lookup service error: %s", e)
+
+    # If the lookup service returned binhosts, use them + the chrome binhosts.
+    valid_fetched_binhosts = [x for x in (fetched_binhosts or ()) if x]
+    if valid_fetched_binhosts:
+        return valid_fetched_binhosts + chrome_binhosts
+    # The lookup service did not return binhosts, use the fallback mechanism.
+    return target_binhosts + chrome_binhosts

@@ -902,36 +902,10 @@ def BuildPackages(
     extra_env = run_configs.GetExtraEnv()
     extra_env["PKGDIR"] = f"{sysroot.path}/packages"
 
-    # Get the pre-existing list of binhosts specified by make.conf.board.
-    portage_binhost = portage_util.PortageqEnvvar(
-        "PORTAGE_BINHOST", target.name
+    binhosts = binhost_service.resolve_binhosts(
+        build_target=target,
+        binhost_lookup_service_data=run_configs.binhost_lookup_service_data,
     )
-    make_conf_binhosts = portage_binhost.strip().split()
-    # Split out the binhosts.
-    chrome_binhosts = [x for x in make_conf_binhosts if "cq-" in x]
-    target_binhosts = [x for x in make_conf_binhosts if "cq-" not in x]
-
-    # Use the binhost lookup service.
-    fetched_binhosts = None
-    try:
-        fetched_binhosts = binhost_service.lookup_binhosts(
-            build_target=target,
-            binhost_lookup_service_data=run_configs.binhost_lookup_service_data,
-        )
-        logging.info(
-            "Binhosts fetched from the lookup service: %s", fetched_binhosts
-        )
-    # Do not block on any exceptions thrown from the lookup service.
-    except Exception as e:
-        logging.info("Lookup service error: %s", e)
-
-    # If the lookup service returned binhosts, use them + the chrome binhosts.
-    if fetched_binhosts:
-        binhosts = fetched_binhosts + chrome_binhosts
-    # The lookup service did not return binhosts, use the fallback mechanism.
-    else:
-        binhosts = target_binhosts + chrome_binhosts
-
     extra_env["PORTAGE_BINHOST"] = " ".join(binhosts)
 
     if logging.getLogger().isEnabledFor(logging.DEBUG):
