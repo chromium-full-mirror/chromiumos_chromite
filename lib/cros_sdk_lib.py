@@ -1287,7 +1287,26 @@ class ChrootCreator:
     #   "audio" group, so we wouldn't get access to /dev/snd/ nodes directly.
     # TODO(build): See if video is still needed.  Host distros might use diff
     #   "video" group, so we wouldn't get access to /dev/dri/ nodes directly.
-    DEFGROUPS = {"adm", "cdrom", "floppy", "audio", "video", "portage", "tty"}
+    # "dialout" (/dev/ttyACM*) and "plugdev" (/dev/bus/usb/* for Google vendor
+    #   devices) are needed to drive Dagwood fixtures.  Unlike audio & video
+    #   above, the SDK's static GIDs (20 and 46) match Debian/Ubuntu host GIDs,
+    #   so memberships resolve against the bind-mounted /dev nodes on those
+    #   hosts (non-Debian host distros may still assign different GIDs).
+    DEFGROUPS = frozenset(
+        {
+            # go/keep-sorted start
+            "adm",
+            "audio",
+            "cdrom",
+            "dialout",
+            "floppy",
+            "plugdev",
+            "portage",
+            "tty",
+            "video",
+            # go/keep-sorted end
+        }
+    )
 
     def __init__(
         self,
@@ -1395,7 +1414,7 @@ class ChrootCreator:
     def init_group(
         self,
         user: Optional[str] = None,
-        groups: Optional[set[str]] = None,
+        groups: Optional[Iterable[str]] = None,
         group: Optional[str] = None,
         gid: Optional[int] = None,
     ) -> None:
@@ -1419,8 +1438,7 @@ class ChrootCreator:
         if not user:
             user = os.getenv("SUDO_USER")
             assert user is not None
-        if groups is None:
-            groups = self.DEFGROUPS
+        groups = self.DEFGROUPS if groups is None else frozenset(groups)
         if gid is None:
             gid = pwd.getpwnam(user).pw_gid
         if group is None:

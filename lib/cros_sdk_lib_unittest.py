@@ -969,6 +969,54 @@ class ChrootCreatorTests(cros_test_lib.MockTempDirTestCase):
         ]
         self.assertNotIn(out_group, written_paths)
 
+    def testInitGroupMergesDeviceGroupsIntoOutGroup(self) -> None:
+        """Verify default DEFGROUPS merges plugdev and updates dialout."""
+        group_path = Path(self.chroot.full_path("/etc/group"))
+        osutils.SafeMakedirs(group_path.parent)
+        group_path.write_text(
+            "root::0:\ndialout:!:20:\nplugdev:!:46:\n", encoding="utf-8"
+        )
+        out_group = self.chroot.out_path / "sdk" / "group"
+        osutils.WriteFile(
+            out_group,
+            "testgroup:x:5000:testdev\nroot::0:\ndialout:!:20:\n",
+            makedirs=True,
+        )
+
+        self.creater.init_group(user="testdev", group="testgroup", gid=5000)
+
+        lines = out_group.read_text(encoding="utf-8").splitlines()
+        self.assertIn("dialout:!:20:testdev", lines)
+        self.assertIn("plugdev:!:46:testdev", lines)
+
+    def testInitGroupAcceptsGeneratorGroups(self) -> None:
+        """Verify init_group materializes a single-use groups iterable."""
+        group_path = Path(self.chroot.full_path("/etc/group"))
+        osutils.SafeMakedirs(group_path.parent)
+        group_path.write_text(
+            "root::0:\ndialout:!:20:\nplugdev:!:46:\n", encoding="utf-8"
+        )
+        out_group = self.chroot.out_path / "sdk" / "group"
+        osutils.WriteFile(
+            out_group,
+            "testgroup:x:5000:testdev\nroot::0:\ndialout:!:20:\n",
+            makedirs=True,
+        )
+
+        self.creater.init_group(
+            user="testdev",
+            group="testgroup",
+            gid=5000,
+            groups=(g for g in ("dialout", "plugdev")),
+        )
+
+        chroot_lines = group_path.read_text(encoding="utf-8").splitlines()
+        self.assertIn("dialout:!:20:testdev", chroot_lines)
+        self.assertIn("plugdev:!:46:testdev", chroot_lines)
+        out_lines = out_group.read_text(encoding="utf-8").splitlines()
+        self.assertIn("dialout:!:20:testdev", out_lines)
+        self.assertIn("plugdev:!:46:testdev", out_lines)
+
 
 class UpdateUserGroupsTests(cros_test_lib.MockTempDirTestCase):
     """Tests for UpdateUserGroups."""
@@ -980,6 +1028,7 @@ class UpdateUserGroupsTests(cros_test_lib.MockTempDirTestCase):
             "audio:x:29:\n"
             "video:x:27:root\n"
             "dialout:!:20:\n"
+            "plugdev:!:46:\n"
             "tty:x:5:\n"
             "users::100:\n",
             encoding="utf-8",
@@ -995,6 +1044,7 @@ class UpdateUserGroupsTests(cros_test_lib.MockTempDirTestCase):
         self.assertIn("audio:x:29:testuser", lines)
         self.assertIn("video:x:27:root,testuser", lines)
         self.assertIn("dialout:!:20:", lines)
+        self.assertIn("plugdev:!:46:", lines)
         self.assertIn("tty:x:5:", lines)
 
     def testUpdateUserGroupsIdempotent(self) -> None:
@@ -1014,6 +1064,11 @@ class UpdateUserGroupsTests(cros_test_lib.MockTempDirTestCase):
         self.assertEqual(after_first, after_second)
         self.assertEqual(1, after_second.count("testuser"))
 
+    def testDefgroupsIncludesDeviceGroups(self) -> None:
+        """Verify the Dagwood device groups are in DEFGROUPS."""
+        self.assertIn("dialout", cros_sdk_lib.ChrootCreator.DEFGROUPS)
+        self.assertIn("plugdev", cros_sdk_lib.ChrootCreator.DEFGROUPS)
+
     def testUpdateUserGroupsDefaultUserAndGroups(self) -> None:
         """Verify defaults use os_util.get_non_root_user and DEFGROUPS."""
         self.PatchObject(
@@ -1025,6 +1080,8 @@ class UpdateUserGroupsTests(cros_test_lib.MockTempDirTestCase):
         lines = self.group_file.read_text(encoding="utf-8").splitlines()
         self.assertIn("audio:x:29:defaultuser", lines)
         self.assertIn("video:x:27:root,defaultuser", lines)
+        self.assertIn("dialout:!:20:defaultuser", lines)
+        self.assertIn("plugdev:!:46:defaultuser", lines)
         self.assertIn("tty:x:5:defaultuser", lines)
         # Not in DEFGROUPS.
         self.assertIn("users::100:", lines)
