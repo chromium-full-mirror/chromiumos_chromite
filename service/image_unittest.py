@@ -359,7 +359,7 @@ class BuildImageCommandTest(cros_test_lib.MockTestCase):
 
         # image_name
         config = image.BuildConfig()
-        for image_name in constants.IMAGE_NAME_TO_TYPE.keys():
+        for image_name in constants.IMAGE_TYPE_TO_NAME.values():
             self.assertIn(
                 image_name,
                 image.GetBuildImageCommand(config, [image_name], "testBoard"),
